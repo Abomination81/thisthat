@@ -26,7 +26,7 @@ Codex is powerful, but desktop work often starts with an imprecise human referen
 - "Click the control inside this CAD canvas."
 - "Compare these two areas."
 
-Screenshots help, but screenshots are blunt. They lack task context, screen coordinates, app/window metadata, highlight history, OCR, accessibility labels, visual crops, and a reliable way to connect the user's next instruction to the exact region they meant.
+Screenshots help, but screenshots are blunt. They lack task context, screen coordinates, app/window metadata, source URLs, file paths, highlight history, OCR, accessibility labels, visual crops, and a reliable way to connect the user's next instruction to the exact region they meant.
 
 ThisThat turns pointing into structured context.
 
@@ -38,12 +38,13 @@ Hold **Control+Shift** and drag over anything on your Mac. ThisThat records:
 - the active app and window
 - screen and window coordinates
 - crop images and full-frame references
+- best-effort source locators: browser page URLs, inferred asset/link URLs, Finder selections, and native document paths when macOS exposes them
 - OCR and local visual target data
 - accessibility labels when available
 - screenshot hashes and visual-change metadata
 - compact context files optimized for Codex ingestion
 
-Codex can then use ThisThat MCP tools to inspect the highlighted region, ask for a focused crop, search nearby visual targets, read text, tile the image, probe pixels, compare before/after frames, or wait for a visual change after Chrome/Computer Use performs an action.
+Codex can then use ThisThat MCP tools to inspect the highlighted region, ask for a focused crop, search nearby visual targets, read text, tile the image, probe pixels, compare before/after frames, use exact source paths/URLs when available, or wait for a visual change after Chrome/Computer Use performs an action.
 
 ## Architecture
 
@@ -196,4 +197,3 @@ The live harness uses deterministic fake visual surfaces so Codex can stress tes
 ## License And Attribution
 
 MIT. ThisThat is based on TipTour and preserves public attribution to TipTour and its upstream lineage in the license and documentation.
-

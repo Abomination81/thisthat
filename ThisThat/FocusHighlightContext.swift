@@ -35,6 +35,46 @@ struct FocusHighlightTextSelectionContext: Equatable {
     let source: String
 }
 
+struct FocusHighlightSourceLocator: Equatable {
+    let kind: String
+    let confidence: String
+    let method: String
+    let appName: String?
+    let bundleIdentifier: String?
+    let pageURL: String?
+    let pageTitle: String?
+    let elementURL: String?
+    let filePath: String?
+    let selectedFilePaths: [String]
+    let documentPath: String?
+    let documentURL: String?
+    let inferredURLs: [String]
+    let inferredFilePaths: [String]
+    let notes: [String]
+
+    func codexDictionary() -> [String: Any] {
+        var object: [String: Any] = [
+            "kind": kind,
+            "confidence": confidence,
+            "method": method,
+            "app_name": appName ?? NSNull(),
+            "bundle_identifier": bundleIdentifier ?? NSNull(),
+            "page_url": pageURL ?? NSNull(),
+            "page_title": pageTitle ?? NSNull(),
+            "element_url": elementURL ?? NSNull(),
+            "file_path": filePath ?? NSNull(),
+            "selected_file_paths": selectedFilePaths,
+            "document_path": documentPath ?? NSNull(),
+            "document_url": documentURL ?? NSNull(),
+            "inferred_urls": inferredURLs,
+            "inferred_file_paths": inferredFilePaths,
+            "notes": notes
+        ]
+        object["codex_usage"] = "Prefer exact fields first: element_url, file_path, selected_file_paths, document_path, then page_url. Treat inferred_* as hints only."
+        return object
+    }
+}
+
 struct FocusHighlightContext: Equatable {
     let id: UUID
     let createdAt: Date
@@ -43,6 +83,7 @@ struct FocusHighlightContext: Equatable {
     let hoveredWindow: FocusHighlightWindowContext?
     let intersectedElement: FocusHighlightElementContext?
     let textSelection: FocusHighlightTextSelectionContext?
+    let sourceLocator: FocusHighlightSourceLocator?
 
     var center: CGPoint {
         CGPoint(
@@ -55,7 +96,8 @@ struct FocusHighlightContext: Equatable {
         points: [CGPoint],
         hoveredWindow: FocusHighlightWindowContext?,
         intersectedElement: FocusHighlightElementContext?,
-        textSelection: FocusHighlightTextSelectionContext?
+        textSelection: FocusHighlightTextSelectionContext?,
+        sourceLocator: FocusHighlightSourceLocator?
     ) {
         guard points.count >= 2 else { return nil }
 
@@ -74,5 +116,6 @@ struct FocusHighlightContext: Equatable {
         self.hoveredWindow = hoveredWindow
         self.intersectedElement = intersectedElement
         self.textSelection = textSelection
+        self.sourceLocator = sourceLocator
     }
 }

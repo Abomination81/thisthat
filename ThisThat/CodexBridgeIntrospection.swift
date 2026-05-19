@@ -7768,7 +7768,8 @@ extension CompanionManager {
             "point_count": context.globalAppKitPoints.count,
             "hovered_window": context.hoveredWindow.map(codexDictionary(for:)) ?? NSNull(),
             "intersected_element": context.intersectedElement.map(codexDictionary(for:)) ?? NSNull(),
-            "text_selection": context.textSelection.map(codexDictionary(for:)) ?? NSNull()
+            "text_selection": context.textSelection.map(codexDictionary(for:)) ?? NSNull(),
+            "source_locator": context.sourceLocator?.codexDictionary() ?? NSNull()
         ]
     }
 

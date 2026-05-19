@@ -23,7 +23,8 @@ The MCP server can launch the signed companion. The companion writes a per-run b
 
 ThisThat avoids Gemini-style continuous screenshot streaming. Codex receives structured observations and image attachments only when it asks for them.
 
-- `get_highlight_context` returns the latest Control+Shift highlight, history metadata, age, staleness, window/app context, and text-selection context when available.
+- `get_highlight_context` returns the latest Control+Shift highlight, history metadata, age, staleness, window/app context, text-selection context, and a `source_locator` when available.
+- `source_locator` is best-effort provenance metadata. It can include exact browser page URLs, inferred highlighted asset/link URLs, Finder selected file paths, native document paths/URLs exposed by macOS Accessibility, and confidence/method notes so Codex can distinguish exact sources from visual-only regions.
 - `highlight_visual_frame` returns a focused crop around the painted region.
 - `observe_desktop`, `visual_grounding_frame`, `annotated_visual_frame`, and `window_visual_frame` provide broader screen/window frames.
 - `visual_inspection_bundle` is the first-call tool for difficult visual tasks. It can combine screenshot, target search, OCR, grid, crops, tiles, and visual recommendations in one packet.

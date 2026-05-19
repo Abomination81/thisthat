@@ -1116,6 +1116,12 @@ final class CompanionManager: ObservableObject {
                 "json": Self.filePath(jsonURL),
                 "image": imagePath
             ],
+            "source_locator": context.sourceLocator?.codexDictionary() ?? [
+                "kind": "unknown",
+                "confidence": "visual_only",
+                "method": "unavailable",
+                "notes": ["ThisThat could not resolve a page URL, file path, or native document URL for this highlight."]
+            ],
             "highlight": [
                 "id": context.id.uuidString,
                 "created_at": Self.iso8601Formatter.string(from: context.createdAt),
@@ -1238,6 +1244,362 @@ final class CompanionManager: ObservableObject {
             .appendingPathComponent(".codex", isDirectory: true)
             .appendingPathComponent("ThisThat", isDirectory: true)
             .appendingPathComponent("highlights", isDirectory: true)
+    }
+
+    private static func sourceLocator(
+        for windowContext: FocusHighlightWindowContext?,
+        element: FocusHighlightElementContext?,
+        textSelection: FocusHighlightTextSelectionContext?,
+        highlightCenter: CGPoint
+    ) -> FocusHighlightSourceLocator {
+        let appName = windowContext?.appName
+        let bundleID = windowContext?.bundleIdentifier
+        let evidenceStrings = [
+            windowContext?.windowTitle,
+            element?.title,
+            element?.value,
+            element?.description,
+            textSelection?.selectedText
+        ]
+        let inferredURLs = uniqueStrings(evidenceStrings.flatMap { extractURLs(from: $0 ?? "") })
+        let inferredFilePaths = uniqueStrings(evidenceStrings.flatMap { extractFilePaths(from: $0 ?? "") })
+        var notes: [String] = []
+
+        if isFinder(bundleIdentifier: bundleID, appName: appName) {
+            let selectedPaths = finderSelectedFilePaths()
+            if !selectedPaths.isEmpty {
+                return FocusHighlightSourceLocator(
+                    kind: selectedPaths.count == 1 ? "finder_file" : "finder_selection",
+                    confidence: "exact",
+                    method: "finder_selection_applescript",
+                    appName: appName,
+                    bundleIdentifier: bundleID,
+                    pageURL: nil,
+                    pageTitle: nil,
+                    elementURL: nil,
+                    filePath: selectedPaths.first,
+                    selectedFilePaths: selectedPaths,
+                    documentPath: nil,
+                    documentURL: nil,
+                    inferredURLs: inferredURLs,
+                    inferredFilePaths: inferredFilePaths,
+                    notes: ["Finder selection is independent of the painted pixels; use the crop to verify the selected item is the one the user meant."]
+                )
+            }
+            notes.append("Finder did not expose a current selection through AppleScript.")
+        }
+
+        if isBrowser(bundleIdentifier: bundleID, appName: appName) {
+            let browserInfo = browserPageInfo(bundleIdentifier: bundleID, appName: appName)
+            let elementURL = inferredURLs.first { url in
+                guard let pageURL = browserInfo.url else { return true }
+                return url != pageURL
+            }
+            var browserNotes = notes
+            browserNotes.append("page_url is the active tab URL exposed by the browser; element_url is inferred from highlighted AX/OCR/text evidence when present.")
+            browserNotes.append("ThisThat does not inject a browser DOM hit-test from the companion app; use the Chrome skill for exact DOM src/href/currentSrc when needed.")
+            if browserInfo.error != nil {
+                browserNotes.append("browser_url_error: \(browserInfo.error ?? "")")
+            }
+            return FocusHighlightSourceLocator(
+                kind: elementURL == nil ? "browser_page" : "browser_element_or_asset",
+                confidence: browserInfo.url == nil ? (elementURL == nil ? "visual_only" : "inferred") : "exact",
+                method: browserInfo.url == nil ? "browser_metadata_unavailable" : browserInfo.method,
+                appName: appName,
+                bundleIdentifier: bundleID,
+                pageURL: browserInfo.url,
+                pageTitle: browserInfo.title ?? windowContext?.windowTitle,
+                elementURL: elementURL,
+                filePath: nil,
+                selectedFilePaths: [],
+                documentPath: nil,
+                documentURL: nil,
+                inferredURLs: inferredURLs,
+                inferredFilePaths: inferredFilePaths,
+                notes: browserNotes
+            )
+        }
+
+        if let documentLocator = nativeDocumentLocator(
+            processIdentifier: windowContext?.processIdentifier,
+            appName: appName,
+            bundleIdentifier: bundleID
+        ) {
+            return FocusHighlightSourceLocator(
+                kind: "native_document",
+                confidence: "exact",
+                method: documentLocator.method,
+                appName: appName,
+                bundleIdentifier: bundleID,
+                pageURL: nil,
+                pageTitle: nil,
+                elementURL: nil,
+                filePath: documentLocator.path,
+                selectedFilePaths: [],
+                documentPath: documentLocator.path,
+                documentURL: documentLocator.url,
+                inferredURLs: inferredURLs,
+                inferredFilePaths: inferredFilePaths,
+                notes: notes + ["Native app exposed document location through macOS Accessibility."]
+            )
+        }
+
+        if let firstPath = inferredFilePaths.first {
+            return FocusHighlightSourceLocator(
+                kind: "inferred_file_path",
+                confidence: "inferred",
+                method: "ax_text_or_ocr_pattern",
+                appName: appName,
+                bundleIdentifier: bundleID,
+                pageURL: nil,
+                pageTitle: nil,
+                elementURL: nil,
+                filePath: firstPath,
+                selectedFilePaths: [],
+                documentPath: nil,
+                documentURL: nil,
+                inferredURLs: inferredURLs,
+                inferredFilePaths: inferredFilePaths,
+                notes: notes + ["File path was inferred from visible/AX text and may not be the backing source."]
+            )
+        }
+
+        if let firstURL = inferredURLs.first {
+            return FocusHighlightSourceLocator(
+                kind: "inferred_url",
+                confidence: "inferred",
+                method: "ax_text_or_ocr_pattern",
+                appName: appName,
+                bundleIdentifier: bundleID,
+                pageURL: nil,
+                pageTitle: nil,
+                elementURL: firstURL,
+                filePath: nil,
+                selectedFilePaths: [],
+                documentPath: nil,
+                documentURL: nil,
+                inferredURLs: inferredURLs,
+                inferredFilePaths: inferredFilePaths,
+                notes: notes + ["URL was inferred from visible/AX text and may not be the backing source."]
+            )
+        }
+
+        return FocusHighlightSourceLocator(
+            kind: "visual_region",
+            confidence: "visual_only",
+            method: "screen_capture_ax_ocr",
+            appName: appName,
+            bundleIdentifier: bundleID,
+            pageURL: nil,
+            pageTitle: nil,
+            elementURL: nil,
+            filePath: nil,
+            selectedFilePaths: [],
+            documentPath: nil,
+            documentURL: nil,
+            inferredURLs: [],
+            inferredFilePaths: [],
+            notes: notes + ["No exact URL or file path was exposed. Use the screenshot crop, OCR, AX metadata, and downstream Chrome/Computer Use tools."]
+        )
+    }
+
+    private static func isBrowser(bundleIdentifier: String?, appName: String?) -> Bool {
+        let bundle = bundleIdentifier?.lowercased() ?? ""
+        let app = appName?.lowercased() ?? ""
+        return bundle.contains("chrome")
+            || bundle.contains("safari")
+            || bundle.contains("firefox")
+            || bundle.contains("thebrowser")
+            || bundle.contains("brave")
+            || bundle.contains("edge")
+            || app.contains("chrome")
+            || app.contains("safari")
+            || app.contains("firefox")
+            || app.contains("arc")
+            || app.contains("brave")
+            || app.contains("edge")
+    }
+
+    private static func isFinder(bundleIdentifier: String?, appName: String?) -> Bool {
+        bundleIdentifier == "com.apple.finder" || appName?.caseInsensitiveCompare("Finder") == .orderedSame
+    }
+
+    private static func browserPageInfo(
+        bundleIdentifier: String?,
+        appName: String?
+    ) -> (url: String?, title: String?, method: String, error: String?) {
+        guard let bundleIdentifier, !bundleIdentifier.isEmpty else {
+            return (nil, nil, "browser_bundle_missing", "Browser bundle identifier was unavailable.")
+        }
+
+        let script: String
+        if bundleIdentifier == "com.apple.Safari" {
+            script = """
+            tell application id "\(bundleIdentifier)"
+                if (count of documents) = 0 then return ""
+                return (URL of front document as text) & linefeed & (name of front document as text)
+            end tell
+            """
+        } else {
+            script = """
+            tell application id "\(bundleIdentifier)"
+                if (count of windows) = 0 then return ""
+                set thisTab to active tab of front window
+                return (URL of thisTab as text) & linefeed & (title of thisTab as text)
+            end tell
+            """
+        }
+
+        let result = runAppleScript(script)
+        if let error = result.error {
+            return (nil, nil, "browser_active_tab_applescript", error)
+        }
+        let lines = (result.output ?? "")
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let url = lines.first(where: { $0.hasPrefix("http://") || $0.hasPrefix("https://") })
+        let title = lines.dropFirst().first(where: { !$0.isEmpty }) ?? appName
+        return (url, title, "browser_active_tab_applescript", nil)
+    }
+
+    private static func finderSelectedFilePaths() -> [String] {
+        let script = """
+        tell application id "com.apple.finder"
+            set selectedItems to selection
+            set output to ""
+            repeat with selectedItem in selectedItems
+                set output to output & POSIX path of (selectedItem as alias) & linefeed
+            end repeat
+            return output
+        end tell
+        """
+        guard let output = runAppleScript(script).output else { return [] }
+        return uniqueStrings(output
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty })
+    }
+
+    private static func nativeDocumentLocator(
+        processIdentifier: pid_t?,
+        appName: String?,
+        bundleIdentifier: String?
+    ) -> (path: String?, url: String?, method: String)? {
+        guard let processIdentifier else { return nil }
+        let appElement = AXUIElementCreateApplication(processIdentifier)
+        AXUIElementSetMessagingTimeout(appElement, 0.2)
+
+        var candidates: [(AXUIElement, String)] = [(appElement, "ax_application")]
+        if let focused = axElementAttribute(appElement, kAXFocusedUIElementAttribute) {
+            candidates.append((focused, "ax_focused_element"))
+        }
+        if let focusedWindow = axElementAttribute(appElement, kAXFocusedWindowAttribute) {
+            candidates.append((focusedWindow, "ax_focused_window"))
+        }
+
+        for (element, methodPrefix) in candidates {
+            for attribute in ["AXDocument", "AXURL", "AXFilename"] {
+                guard let rawValue = axAttributeString(element, attribute) else { continue }
+                let normalized = normalizedDocumentLocatorValue(rawValue)
+                if normalized.path != nil || normalized.url != nil {
+                    return (normalized.path, normalized.url, "\(methodPrefix)_\(attribute)")
+                }
+            }
+        }
+
+        if isFinder(bundleIdentifier: bundleIdentifier, appName: appName),
+           let firstPath = finderSelectedFilePaths().first {
+            return (firstPath, URL(fileURLWithPath: firstPath).absoluteString, "finder_selection_applescript")
+        }
+
+        return nil
+    }
+
+    private static func normalizedDocumentLocatorValue(_ rawValue: String) -> (path: String?, url: String?) {
+        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return (nil, nil) }
+        if let url = URL(string: trimmed), let scheme = url.scheme?.lowercased() {
+            if scheme == "file" {
+                return (url.path(percentEncoded: false), url.absoluteString)
+            }
+            if scheme == "http" || scheme == "https" {
+                return (nil, url.absoluteString)
+            }
+        }
+        if trimmed.hasPrefix("/") || trimmed.hasPrefix("~") {
+            return ((trimmed as NSString).expandingTildeInPath, URL(fileURLWithPath: (trimmed as NSString).expandingTildeInPath).absoluteString)
+        }
+        return (nil, nil)
+    }
+
+    private static func axElementAttribute(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
+        var valueRef: AnyObject?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &valueRef) == .success,
+              let valueRef else {
+            return nil
+        }
+        guard CFGetTypeID(valueRef) == AXUIElementGetTypeID() else {
+            return nil
+        }
+        return (valueRef as! AXUIElement)
+    }
+
+    private static func axAttributeString(_ element: AXUIElement, _ attribute: String) -> String? {
+        var valueRef: AnyObject?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &valueRef) == .success,
+              let value = valueRef else {
+            return nil
+        }
+        if let string = value as? String {
+            return string
+        }
+        if let url = value as? URL {
+            return url.absoluteString
+        }
+        return String(describing: value)
+    }
+
+    private static func runAppleScript(_ source: String) -> (output: String?, error: String?) {
+        var errorInfo: NSDictionary?
+        guard let script = NSAppleScript(source: source) else {
+            return (nil, "Could not compile AppleScript.")
+        }
+        let descriptor = script.executeAndReturnError(&errorInfo)
+        if let errorInfo {
+            return (nil, errorInfo.description)
+        }
+        return (descriptor.stringValue, nil)
+    }
+
+    private static func extractURLs(from text: String) -> [String] {
+        guard !text.isEmpty,
+              let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else {
+            return []
+        }
+        let range = NSRange(location: 0, length: (text as NSString).length)
+        return detector.matches(in: text, options: [], range: range)
+            .compactMap { $0.url?.absoluteString }
+    }
+
+    private static func extractFilePaths(from text: String) -> [String] {
+        guard !text.isEmpty else { return [] }
+        let pattern = #"(?<!\S)(?:~|/Users|/Applications|/Volumes|/private|/tmp|/var|/opt|/usr/local|/Documents|/Desktop|/Downloads)[^\s"'<>|]{2,}"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        let nsText = text as NSString
+        return regex.matches(in: text, range: NSRange(location: 0, length: nsText.length))
+            .map { nsText.substring(with: $0.range).trimmingCharacters(in: CharacterSet(charactersIn: ".,);]")) }
+            .filter { !$0.isEmpty }
+    }
+
+    private static func uniqueStrings(_ values: [String]) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for value in values {
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, seen.insert(trimmed).inserted else { continue }
+            result.append(trimmed)
+        }
+        return result
     }
 
     private static func codexHighlightTargetSlug(for context: FocusHighlightContext) -> String {
@@ -2143,19 +2505,29 @@ final class CompanionManager: ObservableObject {
         currentFocusHighlightWindowContext = highlightedWindowContext
         updateTargetAppOverrideForFocusHighlightWindow()
 
+        let highlightedElementContext = Self.elementContext(
+            in: highlightedWindowContext,
+            intersecting: highlightedBoundingRect,
+            paintedPoints: focusHighlightGlobalPoints
+        )
+        let highlightedTextSelectionContext = Self.textSelectionContext(
+            for: highlightedWindowContext,
+            intersecting: highlightedBoundingRect,
+            paintedPoints: focusHighlightGlobalPoints
+        )
+        let highlightedSourceLocator = Self.sourceLocator(
+            for: highlightedWindowContext,
+            element: highlightedElementContext,
+            textSelection: highlightedTextSelectionContext,
+            highlightCenter: CGPoint(x: highlightedBoundingRect.midX, y: highlightedBoundingRect.midY)
+        )
+
         guard let context = FocusHighlightContext(
             points: focusHighlightGlobalPoints,
             hoveredWindow: highlightedWindowContext,
-            intersectedElement: Self.elementContext(
-                in: highlightedWindowContext,
-                intersecting: highlightedBoundingRect,
-                paintedPoints: focusHighlightGlobalPoints
-            ),
-            textSelection: Self.textSelectionContext(
-                for: highlightedWindowContext,
-                intersecting: highlightedBoundingRect,
-                paintedPoints: focusHighlightGlobalPoints
-            )
+            intersectedElement: highlightedElementContext,
+            textSelection: highlightedTextSelectionContext,
+            sourceLocator: highlightedSourceLocator
         ) else {
             focusHighlightGlobalPoints = []
             lastFocusHighlightContext = nil
