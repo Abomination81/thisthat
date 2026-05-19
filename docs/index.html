@@ -1,0 +1,482 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ThisThat - Point at anything. Let Codex understand it.</title>
+    <meta
+      name="description"
+      content="ThisThat is a Codex-native macOS visual context layer based on TipTour's pointer/highlighter idea, rebuilt without Gemini API requirements."
+    />
+    <meta property="og:title" content="ThisThat" />
+    <meta property="og:description" content="Point at anything. Let Codex understand it." />
+    <meta property="og:type" content="website" />
+    <meta property="og:image" content="assets/context-pipeline.svg" />
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #0f1117;
+        --panel: #171b24;
+        --panel-2: #202633;
+        --line: #303747;
+        --text: #f8fafc;
+        --muted: #b6c0cf;
+        --soft: #7b8495;
+        --blue: #7dd3fc;
+        --green: #34d399;
+        --violet: #a78bfa;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html {
+        scroll-behavior: smooth;
+      }
+
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        letter-spacing: 0;
+      }
+
+      a {
+        color: inherit;
+      }
+
+      .shell {
+        width: min(1120px, calc(100% - 40px));
+        margin: 0 auto;
+      }
+
+      header {
+        position: sticky;
+        top: 0;
+        z-index: 10;
+        background: color-mix(in oklab, var(--bg), transparent 12%);
+        border-bottom: 1px solid color-mix(in oklab, var(--line), transparent 35%);
+        backdrop-filter: blur(16px);
+      }
+
+      nav {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        min-height: 68px;
+        gap: 20px;
+      }
+
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        text-decoration: none;
+        font-weight: 760;
+      }
+
+      .mark {
+        width: 34px;
+        height: 34px;
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        display: grid;
+        place-items: center;
+        background: #151a23;
+      }
+
+      .mark svg {
+        width: 22px;
+        height: 22px;
+      }
+
+      .navlinks {
+        display: flex;
+        align-items: center;
+        gap: 18px;
+        color: var(--muted);
+        font-size: 14px;
+      }
+
+      .navlinks a {
+        text-decoration: none;
+      }
+
+      .button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 42px;
+        padding: 0 16px;
+        border-radius: 9px;
+        border: 1px solid var(--line);
+        background: #f8fafc;
+        color: #0f1117;
+        font-weight: 720;
+        text-decoration: none;
+      }
+
+      .button.secondary {
+        background: #171b24;
+        color: var(--text);
+      }
+
+      .hero {
+        padding: 82px 0 54px;
+      }
+
+      .hero-grid {
+        display: grid;
+        grid-template-columns: minmax(0, 0.92fr) minmax(420px, 1.08fr);
+        align-items: center;
+        gap: 56px;
+      }
+
+      .eyebrow {
+        color: var(--blue);
+        font-size: 14px;
+        font-weight: 760;
+        margin-bottom: 18px;
+      }
+
+      h1 {
+        max-width: 760px;
+        margin: 0;
+        font-size: clamp(56px, 8vw, 96px);
+        line-height: 0.93;
+        letter-spacing: 0;
+      }
+
+      .lead {
+        margin: 28px 0 0;
+        color: var(--muted);
+        font-size: 21px;
+        line-height: 1.55;
+        max-width: 670px;
+      }
+
+      .actions {
+        margin-top: 34px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+      }
+
+      .hero-art {
+        width: 100%;
+        display: block;
+        border-radius: 28px;
+        border: 1px solid var(--line);
+        background: var(--panel);
+        box-shadow: 0 26px 70px rgb(0 0 0 / 0.28);
+      }
+
+      section {
+        padding: 70px 0;
+        border-top: 1px solid color-mix(in oklab, var(--line), transparent 45%);
+      }
+
+      h2 {
+        margin: 0 0 18px;
+        font-size: clamp(34px, 5vw, 56px);
+        line-height: 1;
+        letter-spacing: 0;
+      }
+
+      h3 {
+        margin: 0 0 12px;
+        font-size: 21px;
+      }
+
+      p {
+        color: var(--muted);
+        line-height: 1.65;
+      }
+
+      .section-intro {
+        max-width: 760px;
+        margin: 0 0 34px;
+        font-size: 19px;
+      }
+
+      .grid-3 {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 16px;
+      }
+
+      .grid-2 {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 18px;
+      }
+
+      .card {
+        min-height: 180px;
+        padding: 24px;
+        border-radius: 12px;
+        background: var(--panel);
+        border: 1px solid var(--line);
+      }
+
+      .card p {
+        margin-bottom: 0;
+      }
+
+      .compare {
+        width: 100%;
+        border-collapse: collapse;
+        overflow: hidden;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        background: var(--panel);
+      }
+
+      .compare th,
+      .compare td {
+        padding: 18px;
+        border-bottom: 1px solid var(--line);
+        text-align: left;
+        vertical-align: top;
+      }
+
+      .compare th {
+        color: var(--text);
+        background: #202633;
+      }
+
+      .compare td {
+        color: var(--muted);
+      }
+
+      .compare tr:last-child td {
+        border-bottom: 0;
+      }
+
+      .code {
+        padding: 18px;
+        border-radius: 12px;
+        background: #0b1020;
+        border: 1px solid var(--line);
+        color: #dbeafe;
+        font: 14px/1.7 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        overflow-x: auto;
+      }
+
+      .callout {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        gap: 24px;
+        align-items: center;
+        padding: 30px;
+        border-radius: 18px;
+        border: 1px solid var(--line);
+        background: linear-gradient(135deg, #151a24, #1d2430);
+      }
+
+      .callout p {
+        margin: 0;
+      }
+
+      footer {
+        padding: 42px 0 60px;
+        color: var(--soft);
+        border-top: 1px solid color-mix(in oklab, var(--line), transparent 45%);
+      }
+
+      @media (max-width: 900px) {
+        .hero-grid,
+        .grid-2,
+        .grid-3,
+        .callout {
+          grid-template-columns: 1fr;
+        }
+
+        .hero {
+          padding-top: 54px;
+        }
+
+        .navlinks {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="shell">
+        <nav>
+          <a class="brand" href="#">
+            <span class="mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none">
+                <path d="M8 5.5a2.5 2.5 0 1 1-5 0a2.5 2.5 0 0 1 5 0ZM21 5.5a2.5 2.5 0 1 1-5 0a2.5 2.5 0 0 1 5 0ZM8 18.5a2.5 2.5 0 1 1-5 0a2.5 2.5 0 0 1 5 0ZM21 18.5a2.5 2.5 0 1 1-5 0a2.5 2.5 0 0 1 5 0Z" stroke="#F8FAFC" stroke-width="1.7"/>
+                <path d="M8 6h8M6 8v8M18 8v8M8 18h8" stroke="#7DD3FC" stroke-width="1.7" stroke-linecap="round"/>
+              </svg>
+            </span>
+            ThisThat
+          </a>
+          <div class="navlinks">
+            <a href="#lineage">Lineage</a>
+            <a href="#context">Context</a>
+            <a href="#use-cases">Use cases</a>
+            <a href="#install">Install</a>
+          </div>
+        </nav>
+      </div>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div class="shell hero-grid">
+          <div>
+            <div class="eyebrow">A Codex-native visual context layer for macOS</div>
+            <h1>Point at anything. Let Codex understand it.</h1>
+            <p class="lead">
+              ThisThat turns a Control+Shift highlight into structured visual context: crops, coordinates,
+              OCR, accessibility metadata, visual search, pixel probes, and change detection for Codex.
+            </p>
+            <div class="actions">
+              <a class="button" href="https://github.com/dsapper78/thisthat">View on GitHub</a>
+              <a class="button secondary" href="#install">Install locally</a>
+            </div>
+          </div>
+          <img class="hero-art" src="assets/highlight-packet.svg" alt="ThisThat highlight context packet" />
+        </div>
+      </section>
+
+      <section id="lineage">
+        <div class="shell">
+          <h2>From TipTour to Codex</h2>
+          <p class="section-intro">
+            ThisThat is built from TipTour's strongest idea: the pointer/highlighter as an AI context primitive.
+            TipTour explored a Gemini-style pointer assistant and required a Gemini API key. ThisThat keeps the
+            pointing layer, removes the Gemini dependency, and routes AI work through Codex.
+          </p>
+          <table class="compare">
+            <thead>
+              <tr>
+                <th>Area</th>
+                <th>TipTour</th>
+                <th>ThisThat</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>AI route</td>
+                <td>Gemini / Gemini Live</td>
+                <td>Codex / ChatGPT</td>
+              </tr>
+              <tr>
+                <td>API key</td>
+                <td>Gemini API key required</td>
+                <td>No Gemini API key</td>
+              </tr>
+              <tr>
+                <td>Best retained idea</td>
+                <td>Pointer and highlight context</td>
+                <td>Pointer and highlight context optimized for Codex ingestion</td>
+              </tr>
+              <tr>
+                <td>Action routing</td>
+                <td>App-owned assistant behavior</td>
+                <td>Codex chooses Chrome or Computer Use after ThisThat explains the target</td>
+              </tr>
+            </tbody>
+          </table>
+          <p>
+            This project is independent and is not affiliated with Google, Gemini, DeepMind, OpenAI, or Codex.
+            It preserves attribution to TipTour and its upstream lineage.
+          </p>
+        </div>
+      </section>
+
+      <section id="context">
+        <div class="shell">
+          <h2>Context, not control</h2>
+          <p class="section-intro">
+            ThisThat does not replace Codex's browser or desktop control tools. It gives Codex a precise answer
+            to one question: what does the user mean by "this"?
+          </p>
+          <img class="hero-art" src="assets/context-pipeline.svg" alt="ThisThat visual context pipeline" />
+        </div>
+      </section>
+
+      <section>
+        <div class="shell grid-3">
+          <article class="card">
+            <h3>Local macOS companion</h3>
+            <p>A signed menu-bar app owns Screen Recording, Screen Content, Accessibility, overlays, and visual capture.</p>
+          </article>
+          <article class="card">
+            <h3>MCP bridge</h3>
+            <p>Codex launches the MCP daemon over stdio. The daemon talks to the app over a token-protected localhost bridge.</p>
+          </article>
+          <article class="card">
+            <h3>Visual packets</h3>
+            <p>Codex receives focused crops, OCR, grids, coordinates, hashes, and routing hints only when needed.</p>
+          </article>
+        </div>
+      </section>
+
+      <section id="use-cases">
+        <div class="shell">
+          <h2>Built for visual work</h2>
+          <p class="section-intro">
+            ThisThat is most useful when a target is visible but hard to explain precisely in text.
+          </p>
+          <div class="grid-2">
+            <article class="card">
+              <h3>Games and moving UIs</h3>
+              <p>Sample a changing scene, inspect HUD elements, compare before/after frames, and wait for visual state changes.</p>
+            </article>
+            <article class="card">
+              <h3>Fusion 360 and CAD</h3>
+              <p>Use lossless crops, coordinate grids, and pixel-level inspection for tiny controls, edges, panels, and canvases.</p>
+            </article>
+            <article class="card">
+              <h3>Images and design tools</h3>
+              <p>Point at artifacts, colors, visual defects, image regions, or interface elements that have no accessible label.</p>
+            </article>
+            <article class="card">
+              <h3>Browser and native workflows</h3>
+              <p>Let ThisThat identify the target, then let Codex route the action through Chrome or Computer Use.</p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section id="install">
+        <div class="shell">
+          <h2>Install locally</h2>
+          <p class="section-intro">
+            ThisThat currently builds from source. A signed local app is important because macOS privacy permissions are tied to the app identity.
+          </p>
+          <div class="code">./script/build_and_run.sh --verify
+./script/open_permission_setup.sh --wait 300 --interval 2 --restart-before-request --restart-after-ready
+./scripts/install-thisthat-mcp.sh --force --app-path "$PWD/build/DerivedData/Build/Products/Debug/ThisThat.app"</div>
+        </div>
+      </section>
+
+      <section>
+        <div class="shell callout">
+          <div>
+            <h2>No Gemini key. No constant screenshot stream.</h2>
+            <p>
+              ThisThat captures visual context when Codex asks or when you paint a highlight. The goal is compact,
+              inspectable context that helps Codex use the right tool for the job.
+            </p>
+          </div>
+          <a class="button" href="https://github.com/dsapper78/thisthat">Get the source</a>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <div class="shell">
+        MIT licensed. Based on TipTour. Independent project; not affiliated with Google, Gemini, DeepMind, OpenAI, or Codex.
+      </div>
+    </footer>
+  </body>
+</html>

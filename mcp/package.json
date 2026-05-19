@@ -1,0 +1,22 @@
+{
+  "name": "thisthat-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "thisthat-mcp": "./thisthat-mcp.mjs"
+  },
+  "scripts": {
+    "start": "node ./thisthat-mcp.mjs",
+    "test": "npm run smoke && npm run test:tool-surface && npm run test:bridge-routes && npm run test:launch-failure",
+    "smoke": "node ./smoke-test.mjs",
+    "test:tool-surface": "node ./tool-surface-test.mjs",
+    "test:bridge-routes": "node ./bridge-route-contract-test.mjs",
+    "test:launch-failure": "node ./launch-failure-test.mjs",
+    "test:live": "node ./live-test.mjs",
+    "verify:install": "node ./verify-codex-install.mjs"
+  }
+}

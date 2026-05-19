@@ -5,7 +5,7 @@ set -euo pipefail
 export PATH="/opt/homebrew/bin:$PATH"
 
 # =============================================================================
-# release.sh — Automates the full release pipeline for TipTour
+# release.sh — Automates the full release pipeline for ThisThat
 #
 # What it does (in order):
 #   1. Auto-detects version + build from the latest GitHub Release
@@ -34,12 +34,12 @@ export PATH="/opt/homebrew/bin:$PATH"
 # ── Configuration ────────────────────────────────────────────────────────────
 
 # Xcode scheme name must match what `xcodebuild -list` shows. The
-# scheme is named after the project (tiptour-macos), not the product
-# (TipTour). The built .app is still named TipTour.app because the
-# target's PRODUCT_NAME = TipTour.
-SCHEME="tiptour-macos"
-# .app and .dmg filename. Users see this in Finder ("TipTour.app", "TipTour.dmg").
-APP_NAME="TipTour"
+# scheme is named after the project (thisthat-macos), not the product
+# (ThisThat). The built .app is still named ThisThat.app because the
+# target's PRODUCT_NAME = ThisThat.
+SCHEME="thisthat-macos"
+# .app and .dmg filename. Users see this in Finder ("ThisThat.app", "ThisThat.dmg").
+APP_NAME="ThisThat"
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD_DIR="${PROJECT_DIR}/build"
 ARCHIVE_PATH="${BUILD_DIR}/${APP_NAME}.xcarchive"
@@ -52,15 +52,15 @@ DMG_BACKGROUND="${PROJECT_DIR}/dmg-background.png"
 # exist (init with a README is fine — the script clones it, copies the new
 # appcast.xml in, and pushes back). CHANGE THIS if you used a different name
 # when you created the repo.
-GITHUB_REPO="milind-soni/tiptour-releases"
+GITHUB_REPO="dsapper78/thisthat-releases"
 
 # Sparkle tools (auto-discovered from Xcode's SPM cache)
 # Xcode names DerivedData folders after the .xcodeproj filename
 # (lowercased + munged), not the scheme — so this glob must match
-# "tiptour-macos-*", not "TipTour*". Earliest folder wins; if you have
+# "thisthat-macos-*", not "ThisThat*". Earliest folder wins; if you have
 # multiple matching DerivedData dirs (which you shouldn't normally),
 # pick the most recent.
-SPARKLE_BIN=$(find ~/Library/Developer/Xcode/DerivedData/tiptour-macos-*/SourcePackages/artifacts/sparkle/Sparkle/bin -maxdepth 0 2>/dev/null | head -1)
+SPARKLE_BIN=$(find ~/Library/Developer/Xcode/DerivedData/thisthat-macos-*/SourcePackages/artifacts/sparkle/Sparkle/bin -maxdepth 0 2>/dev/null | head -1)
 
 if [ -z "$SPARKLE_BIN" ]; then
     echo "❌ Sparkle tools not found. Build the project in Xcode first so SPM downloads Sparkle."
@@ -259,7 +259,7 @@ echo "🏷️  Creating GitHub Release ${TAG}..."
 gh release create "${TAG}" "${DMG_PATH}" \
     --repo "${GITHUB_REPO}" \
     --title "v${MARKETING_VERSION}" \
-    --notes "TipTour v${MARKETING_VERSION}" \
+    --notes "ThisThat v${MARKETING_VERSION}" \
     --latest
 
 # ── Step 9: Push appcast.xml to the releases repo ───────────────────────────

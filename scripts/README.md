@@ -1,6 +1,6 @@
 # Release Scripts
 
-## `release.sh` — Ship a new version of TipTour
+## `release.sh` — Ship a new version of ThisThat
 
 Automates the full release pipeline: build → sign → DMG → notarize → Sparkle appcast → GitHub Release.
 
@@ -73,15 +73,15 @@ Run these once on the machine you'll release from:
 
 6. **Sparkle EdDSA key** — generate once after step 5:
    ```bash
-   SPARKLE_BIN=$(find ~/Library/Developer/Xcode/DerivedData/TipTour*/SourcePackages/artifacts/sparkle/Sparkle/bin -maxdepth 0 | head -1)
+   SPARKLE_BIN=$(find ~/Library/Developer/Xcode/DerivedData/thisthat-macos-*/SourcePackages/artifacts/sparkle/Sparkle/bin -maxdepth 0 | head -1)
    "$SPARKLE_BIN/generate_keys"
    ```
-   Copy the printed **public** key. Open `tiptour-macos.xcodeproj` and replace the placeholder
+   Copy the printed **public** key. Open `thisthat-macos.xcodeproj` and replace the placeholder
    `INFOPLIST_KEY_SUPublicEDKey = "REPLACE_WITH_SPARKLE_PUBLIC_KEY_FROM_generate_keys"`
    in the project's build settings (search for `SUPublicEDKey` in Build Settings — both Debug and Release configs).
 
-7. **Releases repo** — create a public GitHub repo named `tiptour-releases` (or whatever you set as `GITHUB_REPO` in `release.sh`). The script clones it, pushes the new `appcast.xml`, and creates Releases there. An empty repo with a README is enough.
+7. **Releases repo** — create a public GitHub repo named `thisthat-releases` (or whatever you set as `GITHUB_REPO` in `release.sh`). The script clones it, pushes the new `appcast.xml`, and creates Releases there. An empty repo with a README is enough.
 
-8. **Update repo URL if needed** — open `release.sh` and change `GITHUB_REPO=` if your releases repo isn't `milind-soni/tiptour-releases`.
+8. **Update repo URL if needed** — open `release.sh` and change `GITHUB_REPO=` if your releases repo isn't `dsapper78/thisthat-releases`.
 
 After all 8 steps, the first release runs end-to-end with `./scripts/release.sh`.

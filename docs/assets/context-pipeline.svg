@@ -1,0 +1,60 @@
+<svg width="1200" height="640" viewBox="0 0 1200 640" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc">
+  <title id="title">ThisThat visual context pipeline</title>
+  <desc id="desc">A diagram showing a user highlight becoming local visual context for Codex, then routing actions to Chrome or Computer Use.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1200" y2="640" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0F1117"/>
+      <stop offset="0.55" stop-color="#171A23"/>
+      <stop offset="1" stop-color="#10151F"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="120" y1="120" x2="1050" y2="520" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7DD3FC"/>
+      <stop offset="0.5" stop-color="#A78BFA"/>
+      <stop offset="1" stop-color="#34D399"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-30%" width="140%" height="160%">
+      <feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#000000" flood-opacity="0.32"/>
+    </filter>
+  </defs>
+  <rect width="1200" height="640" rx="32" fill="url(#bg)"/>
+  <rect x="52" y="48" width="1096" height="544" rx="28" fill="#171B24" stroke="#2D3342"/>
+  <path d="M136 192C210 122 308 122 392 190C470 253 551 255 628 197C724 124 833 133 910 207C980 274 1040 269 1090 228" stroke="url(#accent)" stroke-width="2" opacity="0.34"/>
+  <g filter="url(#shadow)">
+    <rect x="106" y="136" width="260" height="210" rx="22" fill="#202633" stroke="#3A4150"/>
+    <text x="136" y="184" fill="#F8FAFC" font-family="Inter, ui-sans-serif, system-ui" font-size="25" font-weight="700">1. Point</text>
+    <text x="136" y="224" fill="#CBD5E1" font-family="Inter, ui-sans-serif, system-ui" font-size="17">Control+Shift drag over</text>
+    <text x="136" y="250" fill="#CBD5E1" font-family="Inter, ui-sans-serif, system-ui" font-size="17">anything on screen.</text>
+    <path d="M176 291L158 248L199 271L179 278L197 302L187 309L169 285L176 291Z" fill="#F8FAFC"/>
+    <rect x="224" y="271" width="84" height="34" rx="17" fill="#223B42" stroke="#34D399"/>
+    <text x="244" y="294" fill="#BBF7D0" font-family="Inter, ui-sans-serif, system-ui" font-size="14" font-weight="700">this</text>
+  </g>
+  <g filter="url(#shadow)">
+    <rect x="470" y="104" width="260" height="278" rx="22" fill="#202633" stroke="#3A4150"/>
+    <text x="500" y="152" fill="#F8FAFC" font-family="Inter, ui-sans-serif, system-ui" font-size="25" font-weight="700">2. Context</text>
+    <text x="500" y="192" fill="#CBD5E1" font-family="Inter, ui-sans-serif, system-ui" font-size="17">ThisThat captures a compact</text>
+    <text x="500" y="218" fill="#CBD5E1" font-family="Inter, ui-sans-serif, system-ui" font-size="17">packet for Codex.</text>
+    <rect x="500" y="250" width="188" height="30" rx="8" fill="#121722" stroke="#31394A"/>
+    <text x="516" y="271" fill="#93C5FD" font-family="ui-monospace, SFMono-Regular, Menlo" font-size="13">crop + coordinates</text>
+    <rect x="500" y="292" width="158" height="30" rx="8" fill="#121722" stroke="#31394A"/>
+    <text x="516" y="313" fill="#C4B5FD" font-family="ui-monospace, SFMono-Regular, Menlo" font-size="13">OCR + AX labels</text>
+    <rect x="500" y="334" width="176" height="30" rx="8" fill="#121722" stroke="#31394A"/>
+    <text x="516" y="355" fill="#86EFAC" font-family="ui-monospace, SFMono-Regular, Menlo" font-size="13">visual hashes</text>
+  </g>
+  <g filter="url(#shadow)">
+    <rect x="834" y="136" width="260" height="210" rx="22" fill="#202633" stroke="#3A4150"/>
+    <text x="864" y="184" fill="#F8FAFC" font-family="Inter, ui-sans-serif, system-ui" font-size="25" font-weight="700">3. Route</text>
+    <text x="864" y="224" fill="#CBD5E1" font-family="Inter, ui-sans-serif, system-ui" font-size="17">Codex decides the right</text>
+    <text x="864" y="250" fill="#CBD5E1" font-family="Inter, ui-sans-serif, system-ui" font-size="17">tool for the action.</text>
+    <rect x="864" y="281" width="78" height="32" rx="16" fill="#1F2937" stroke="#60A5FA"/>
+    <text x="884" y="302" fill="#DBEAFE" font-family="Inter, ui-sans-serif, system-ui" font-size="14" font-weight="700">Chrome</text>
+    <rect x="956" y="281" width="102" height="32" rx="16" fill="#1F2937" stroke="#A78BFA"/>
+    <text x="974" y="302" fill="#EDE9FE" font-family="Inter, ui-sans-serif, system-ui" font-size="14" font-weight="700">Computer Use</text>
+  </g>
+  <path d="M382 241H442" stroke="#64748B" stroke-width="2"/>
+  <path d="M432 229L446 241L432 253" stroke="#64748B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M746 241H806" stroke="#64748B" stroke-width="2"/>
+  <path d="M796 229L810 241L796 253" stroke="#64748B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="338" y="444" width="524" height="74" rx="18" fill="#111827" stroke="#303747"/>
+  <text x="374" y="475" fill="#F8FAFC" font-family="Inter, ui-sans-serif, system-ui" font-size="20" font-weight="700">No Gemini API key. No continuous screenshot stream.</text>
+  <text x="374" y="504" fill="#CBD5E1" font-family="Inter, ui-sans-serif, system-ui" font-size="16">Local context when Codex asks, precise crops when vision matters.</text>
+</svg>

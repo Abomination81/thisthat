@@ -2,9 +2,13 @@ node_modules/
 .build/
 DerivedData/
 .DS_Store
+.codex/
+outputs/
 worker/.dev.vars
 worker/.wrangler/
 *.xcuserstate
+xcuserdata/
+*.xcodeproj/xcuserdata/
 
 # release.sh artifacts — large, regenerated each release, never source
 build/

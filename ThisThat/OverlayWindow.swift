@@ -1,0 +1,1414 @@
+//
+//  OverlayWindow.swift
+//  ThisThat
+//
+//  System-wide transparent overlay window for blue glowing cursor.
+//  One OverlayWindow is created per screen so the cursor buddy
+//  seamlessly follows the cursor across multiple monitors.
+//
+
+import AppKit
+import AVFoundation
+import SwiftUI
+
+class OverlayWindow: NSWindow {
+    init(screen: NSScreen) {
+        // Create window covering entire screen
+        super.init(
+            contentRect: screen.frame,
+            styleMask: .borderless,
+            backing: .buffered,
+            defer: false
+        )
+
+        // Make window transparent and non-interactive
+        self.isOpaque = false
+        self.backgroundColor = .clear
+        self.level = .screenSaver  // Always on top, above submenus and popups
+        self.ignoresMouseEvents = true  // Click-through
+        self.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary]
+        self.isReleasedWhenClosed = false
+        self.hasShadow = false
+
+        // Important: Allow the window to appear even when app is not active
+        self.hidesOnDeactivate = false
+
+        // Cover the entire screen
+        self.setFrame(screen.frame, display: true)
+
+        // Make sure it's on the right screen
+        if let screenForWindow = NSScreen.screens.first(where: { $0.frame == screen.frame }) {
+            self.setFrameOrigin(screenForWindow.frame.origin)
+        }
+    }
+
+    // Prevent window from becoming key (no focus stealing)
+    override var canBecomeKey: Bool {
+        return false
+    }
+
+    override var canBecomeMain: Bool {
+        return false
+    }
+}
+
+// Lucide mouse-pointer-2 shape from
+// /Users/milindsoni/Documents/mywork/thisthat/.agents/mouse-pointer-2.svg.
+// Ported into SwiftUI so the macOS app uses the same cursor silhouette
+// as the web ThisThat project.
+struct CursorArrowShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let viewBoxSize: CGFloat = 24
+        let scale = min(rect.width, rect.height) / viewBoxSize
+        let originX = rect.midX - (viewBoxSize * scale / 2)
+        let originY = rect.midY - (viewBoxSize * scale / 2)
+
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(
+                x: originX + x * scale,
+                y: originY + y * scale
+            )
+        }
+
+        path.move(to: point(4.037, 4.688))
+        path.addQuadCurve(to: point(4.688, 4.037), control: point(3.90, 3.90))
+        path.addLine(to: point(20.688, 10.537))
+        path.addQuadCurve(to: point(20.625, 11.484), control: point(21.42, 10.84))
+        path.addLine(to: point(14.501, 13.064))
+        path.addQuadCurve(to: point(13.063, 14.499), control: point(13.43, 13.34))
+        path.addLine(to: point(11.484, 20.625))
+        path.addQuadCurve(to: point(10.537, 20.688), control: point(11.17, 21.42))
+        path.closeSubpath()
+        return path
+    }
+}
+
+// PreferenceKey for tracking bubble size
+struct SizePreferenceKey: PreferenceKey {
+    static var defaultValue: CGSize = .zero
+    static func reduce(value: inout CGSize, nextValue: () -> CGSize) {
+        value = nextValue()
+    }
+}
+
+struct NavigationBubbleSizePreferenceKey: PreferenceKey {
+    static var defaultValue: CGSize = .zero
+    static func reduce(value: inout CGSize, nextValue: () -> CGSize) {
+        value = nextValue()
+    }
+}
+
+private struct FocusHighlightBrushView: View {
+    let screenFrame: CGRect
+    let activeGlobalPoints: [CGPoint]
+    let committedContext: FocusHighlightContext?
+    let highlightColor: Color
+
+    var body: some View {
+        Canvas { context, _ in
+            drawCommittedRegion(in: context)
+            drawActiveStroke(in: context)
+        }
+        .allowsHitTesting(false)
+    }
+
+    private func drawActiveStroke(in context: GraphicsContext) {
+        let localPoints = activeGlobalPoints
+            .filter { screenFrame.insetBy(dx: -24, dy: -24).contains($0) }
+            .map(localPoint)
+
+        guard localPoints.count >= 2 else { return }
+
+        var path = Path()
+        path.move(to: localPoints[0])
+        for point in localPoints.dropFirst() {
+            path.addLine(to: point)
+        }
+
+        context.stroke(
+            path,
+            with: .color(highlightColor.opacity(0.28)),
+            style: StrokeStyle(lineWidth: 28, lineCap: .round, lineJoin: .round)
+        )
+        context.stroke(
+            path,
+            with: .color(Color.white.opacity(0.22)),
+            style: StrokeStyle(lineWidth: 10, lineCap: .round, lineJoin: .round)
+        )
+        context.stroke(
+            path,
+            with: .color(highlightColor.opacity(0.75)),
+            style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round)
+        )
+    }
+
+    private func drawCommittedRegion(in context: GraphicsContext) {
+        guard let committedContext else { return }
+
+        let intersection = committedContext.globalAppKitBoundingRect.intersection(screenFrame)
+        guard !intersection.isNull, intersection.width > 0, intersection.height > 0 else { return }
+
+        let localRect = CGRect(
+            x: intersection.minX - screenFrame.minX,
+            y: screenFrame.height - (intersection.maxY - screenFrame.minY),
+            width: intersection.width,
+            height: intersection.height
+        )
+        let roundedRect = Path(roundedRect: localRect, cornerRadius: 12)
+
+        context.fill(
+            roundedRect,
+            with: .color(highlightColor.opacity(0.10))
+        )
+        context.stroke(
+            roundedRect,
+            with: .color(highlightColor.opacity(0.70)),
+            style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round, dash: [7, 5])
+        )
+    }
+
+    private func localPoint(from globalPoint: CGPoint) -> CGPoint {
+        CGPoint(
+            x: globalPoint.x - screenFrame.minX,
+            y: screenFrame.height - (globalPoint.y - screenFrame.minY)
+        )
+    }
+}
+
+/// The buddy's behavioral mode. Controls whether it follows the cursor,
+/// is flying toward a detected UI element, or is pointing at an element.
+enum BuddyNavigationMode {
+    /// Default — buddy follows the mouse cursor with spring animation
+    case followingCursor
+    /// Buddy is animating toward a detected UI element location
+    case navigatingToTarget
+    /// Buddy has arrived at the target and is pointing at it with a speech bubble
+    case pointingAtTarget
+}
+
+// SwiftUI view for the highlight pointer.
+// Each screen gets its own BlueCursorView. The view checks whether
+// the cursor is currently on THIS screen and only shows the pointer
+// while the user is actively highlighting or the bridge is pointing at a
+// resolved target. Disabled voice builds can cross-fade the pointer
+// into a waveform, spinner, or streaming text bubble, but those surfaces
+// are hidden in Codex-native builds.
+struct BlueCursorView: View {
+    let screenFrame: CGRect
+    let isFirstAppearance: Bool
+    @ObservedObject var companionManager: CompanionManager
+
+    @State private var cursorPosition: CGPoint
+    @State private var rawCursorPosition: CGPoint
+    @State private var isCursorOnThisScreen: Bool
+
+    /// Horizontal offset from `cursorPosition` to the LEFT edge of
+    /// bubbles / labels that sit next to the cursor. Needs to clear
+    /// the visible cursor glyph so the bubble doesn't get overdrawn.
+    private var bubbleLeftOffsetFromCursor: CGFloat { 10 }
+
+    /// Vertical offset from `cursorPosition` to the TOP edge of
+    /// bubbles. Same sizing logic as the horizontal offset.
+    private var bubbleTopOffsetFromCursor: CGFloat { 18 }
+
+    init(screenFrame: CGRect, isFirstAppearance: Bool, companionManager: CompanionManager) {
+        self.screenFrame = screenFrame
+        self.isFirstAppearance = isFirstAppearance
+        self.companionManager = companionManager
+
+        // Seed the cursor position from the current mouse location so the
+        // buddy doesn't flash at (0,0) before onAppear fires.
+        let mouseLocation = NSEvent.mouseLocation
+        let localX = mouseLocation.x - screenFrame.origin.x
+        let localY = screenFrame.height - (mouseLocation.y - screenFrame.origin.y)
+        let rawInitialPosition = CGPoint(x: localX, y: localY)
+        _rawCursorPosition = State(initialValue: rawInitialPosition)
+        _cursorPosition = State(initialValue: BlueCursorView.cursorGlyphCenter(forHotspot: rawInitialPosition))
+        _isCursorOnThisScreen = State(initialValue: screenFrame.contains(mouseLocation))
+    }
+    @State private var timer: Timer?
+    @State private var welcomeText: String = ""
+    @State private var showWelcome: Bool = false
+    @State private var bubbleSize: CGSize = .zero
+    @State private var bubbleOpacity: Double = 1.0
+    @State private var cursorOpacity: Double = 0.0
+
+    // MARK: - Buddy Navigation State
+
+    /// The buddy's current behavioral mode (following cursor, navigating, or pointing).
+    @State private var buddyNavigationMode: BuddyNavigationMode = .followingCursor
+
+    /// The rotation angle of the arrow in degrees. The Lucide cursor
+    /// shape already points up-left at 0°.
+    /// Changes to face the direction of travel when navigating to a target.
+    @State private var triangleRotationDegrees: Double = 0.0
+
+    /// Speech bubble text shown when pointing at a detected element.
+    @State private var navigationBubbleText: String = ""
+    @State private var navigationBubbleOpacity: Double = 0.0
+    @State private var navigationBubbleSize: CGSize = .zero
+
+    /// The cursor position at the moment navigation started, used to detect
+    /// if the user moves the cursor enough to cancel the navigation.
+    @State private var cursorPositionWhenNavigationStarted: CGPoint = .zero
+
+    /// Timer driving the frame-by-frame bezier arc flight animation.
+    /// Invalidated when the flight completes, is canceled, or the view disappears.
+    @State private var navigationAnimationTimer: Timer?
+
+    /// Scale factor applied to the buddy triangle during flight. Grows to ~1.3x
+    /// at the midpoint of the arc and shrinks back to 1.0x on landing, creating
+    /// an energetic "swooping" feel.
+    @State private var buddyFlightScale: CGFloat = 1.0
+
+    /// Scale factor for the navigation speech bubble's pop-in entrance.
+    /// Starts at 0.5 and springs to 1.0 when the first character appears.
+    @State private var navigationBubbleScale: CGFloat = 1.0
+
+    /// True when the buddy is flying BACK to the cursor after pointing.
+    /// Only during the return flight can cursor movement cancel the animation.
+    @State private var isReturningToCursor: Bool = false
+
+    /// Rolling buffer of recent buddy positions during bezier flight, used to
+    /// render the Olympic-fencing-style glowing trail behind the triangle.
+    /// Oldest point is at index 0; newest (current head) is at the last index.
+    @State private var flightTrailPoints: [CGPoint] = []
+
+    /// Maximum number of points kept in the trail buffer. At 60fps this is
+    /// roughly 0.35 seconds of history — long enough to feel like a trailing
+    /// wisp, short enough to keep the effect subtle and hug the buddy closely.
+    private let maximumFlightTrailPointCount: Int = 22
+
+    /// Rolling movement trail shown behind the default arrow while the
+    /// voice session is active and the user moves the mouse. This is
+    /// separate from `flightTrailPoints`, which belongs to programmatic
+    /// cursor flights toward resolved UI elements.
+    @State private var followingTrailPoints: [CGPoint] = []
+
+    private let maximumFollowingTrailPointCount: Int = 50
+    @State private var followingTrailFramesWithoutMovement: Int = 0
+
+    private static let cursorGlyphSize: CGFloat = 24
+    private static let cursorShapeViewBoxSize: CGFloat = 24
+    private static let cursorShapeTipInViewBox = CGPoint(x: 4.688, y: 4.037)
+
+    /// Opacity of the entire fencing trail overlay. Held at 1.0 during flight
+    /// and animated to 0.0 over ~0.3s after landing for a smooth dissolve.
+    @State private var flightTrailOpacity: Double = 0.0
+
+    private let fullWelcomeMessage = ""
+
+    private let navigationPointerPhrases = [
+        "right here!",
+        "this one!",
+        "over here!",
+        "click this!",
+        "here it is!",
+        "found it!"
+    ]
+
+    var body: some View {
+        ZStack {
+            // Nearly transparent background (helps with compositing)
+            Color.black.opacity(0.001)
+
+            FocusHighlightBrushView(
+                screenFrame: screenFrame,
+                activeGlobalPoints: companionManager.isFocusHighlightActive
+                    ? companionManager.focusHighlightGlobalPoints
+                    : [],
+                committedContext: companionManager.isFocusHighlightActive
+                    ? nil
+                    : companionManager.lastFocusHighlightContext,
+                highlightColor: companionManager.highlightColor
+            )
+
+            if companionManager.isDetectionOverlayEnabled
+                && (companionManager.detectionOverlayDisplayFrame == nil
+                    || companionManager.detectionOverlayDisplayFrame == screenFrame) {
+                DetectionOverlayView(
+                    elements: companionManager.detectionOverlayElements,
+                    highlightedLabel: companionManager.detectionOverlayHighlightedLabel,
+                    screenFrame: screenFrame,
+                    imageSize: companionManager.detectionOverlayImageSize,
+                    cursorPoint: isCursorOnThisScreen ? rawCursorPosition : nil
+                )
+            }
+
+            if companionManager.isFocusHighlightActive
+                && buddyNavigationMode == .followingCursor {
+                CursorStreakTrailView(
+                    trailPoints: followingTrailPoints,
+                    color: companionManager.highlightColor
+                )
+                    .opacity(buddyIsVisibleOnThisScreen ? cursorOpacity : 0)
+                    .allowsHitTesting(false)
+            }
+
+            // Welcome speech bubble (first launch only)
+            if isCursorOnThisScreen && showWelcome && !welcomeText.isEmpty {
+                Text(welcomeText)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(companionManager.highlightColor)
+                            .shadow(color: companionManager.highlightColor.opacity(0.28), radius: 6, x: 0, y: 0)
+                    )
+                    .fixedSize()
+                    .overlay(
+                        GeometryReader { geo in
+                            Color.clear
+                                .preference(key: SizePreferenceKey.self, value: geo.size)
+                        }
+                    )
+                    .opacity(bubbleOpacity)
+                    .position(
+                        x: cursorPosition.x + bubbleLeftOffsetFromCursor + (bubbleSize.width / 2),
+                        y: cursorPosition.y + bubbleTopOffsetFromCursor
+                    )
+                    .animation(.spring(response: 0.2, dampingFraction: 0.6, blendDuration: 0), value: cursorPosition)
+                    .animation(.easeOut(duration: 0.5), value: bubbleOpacity)
+                    .onPreferenceChange(SizePreferenceKey.self) { newSize in
+                        bubbleSize = newSize
+                    }
+            }
+
+            // Onboarding prompt streamed after first-run welcome.
+            if isCursorOnThisScreen && companionManager.showOnboardingPrompt && !companionManager.onboardingPromptText.isEmpty {
+                Text(companionManager.onboardingPromptText)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(companionManager.highlightColor)
+                            .shadow(color: companionManager.highlightColor.opacity(0.28), radius: 6, x: 0, y: 0)
+                    )
+                    .fixedSize()
+                    .overlay(
+                        GeometryReader { geo in
+                            Color.clear
+                                .preference(key: SizePreferenceKey.self, value: geo.size)
+                        }
+                    )
+                    .opacity(companionManager.onboardingPromptOpacity)
+                    .position(
+                        x: cursorPosition.x + bubbleLeftOffsetFromCursor + (bubbleSize.width / 2),
+                        y: cursorPosition.y + bubbleTopOffsetFromCursor
+                    )
+                    .animation(.spring(response: 0.2, dampingFraction: 0.6, blendDuration: 0), value: cursorPosition)
+                    .animation(.easeOut(duration: 0.4), value: companionManager.onboardingPromptOpacity)
+                    .onPreferenceChange(SizePreferenceKey.self) { newSize in
+                        bubbleSize = newSize
+                    }
+            }
+
+            // Navigation pointer bubble — shown when buddy arrives at a detected element.
+            // Pops in with a scale-bounce (0.5x → 1.0x spring) and a bright initial
+            // glow that settles, creating a "materializing" effect.
+            if buddyNavigationMode == .pointingAtTarget && !navigationBubbleText.isEmpty {
+                Text(navigationBubbleText)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(companionManager.highlightColor)
+                            .shadow(
+                                color: companionManager.highlightColor.opacity(0.5 + (1.0 - navigationBubbleScale) * 1.0),
+                                radius: 6 + (1.0 - navigationBubbleScale) * 16,
+                                x: 0, y: 0
+                            )
+                    )
+                    .fixedSize()
+                    .overlay(
+                        GeometryReader { geo in
+                            Color.clear
+                                .preference(key: NavigationBubbleSizePreferenceKey.self, value: geo.size)
+                        }
+                    )
+                    .scaleEffect(navigationBubbleScale)
+                    .opacity(navigationBubbleOpacity)
+                    .position(
+                        x: cursorPosition.x + bubbleLeftOffsetFromCursor + (navigationBubbleSize.width / 2),
+                        y: cursorPosition.y + bubbleTopOffsetFromCursor
+                    )
+                    .animation(.spring(response: 0.2, dampingFraction: 0.6, blendDuration: 0), value: cursorPosition)
+                    .animation(.spring(response: 0.4, dampingFraction: 0.6), value: navigationBubbleScale)
+                    .animation(.easeOut(duration: 0.5), value: navigationBubbleOpacity)
+                    .onPreferenceChange(NavigationBubbleSizePreferenceKey.self) { newSize in
+                        navigationBubbleSize = newSize
+                    }
+            }
+
+            // Overlay arrow cursor. This is intentionally small and hotspot-aligned
+            // to sit directly on top of the native macOS cursor during Control+Shift
+            // highlighting, then disappear when highlighting ends.
+            // Disabled voice builds cross-fade this with
+            // audio/status surfaces; Codex-native builds keep those hidden.
+            // All three states (arrow, waveform, spinner) stay in the view tree
+            // permanently and cross-fade via opacity so SwiftUI doesn't remove/re-insert
+            // them (which caused a visible cursor "pop").
+            //
+            // During cursor following: fast spring animation for snappy tracking.
+            // During navigation: NO implicit animation — the frame-by-frame bezier
+            // timer controls position directly at 60fps for a smooth arc flight.
+            ZStack {
+                let pointerFill = companionManager.isFocusHighlightActive
+                    ? companionManager.highlightColor
+                    : companionManager.pointerColor
+                let pointerOutline = companionManager.isFocusHighlightActive
+                    ? companionManager.highlightColor.blendedWithWhite(fraction: 0.35)
+                    : Color.black.opacity(0.88)
+                CursorArrowShape()
+                    .fill(pointerFill)
+                    .blur(radius: companionManager.isFocusHighlightActive ? 10 : 3)
+                    .opacity(companionManager.isFocusHighlightActive ? 0.22 : 0.18)
+                CursorArrowShape()
+                    .fill(pointerFill)
+                CursorArrowShape()
+                    .stroke(
+                        pointerOutline,
+                        style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round)
+                    )
+            }
+                .frame(width: Self.cursorGlyphSize, height: Self.cursorGlyphSize)
+                .rotationEffect(.degrees(triangleRotationDegrees))
+                .opacity(buddyIsVisibleOnThisScreen ? cursorOpacity : 0)
+                .scaleEffect(buddyFlightScale)
+                .position(cursorPosition)
+                .animation(
+                    buddyNavigationMode == .followingCursor
+                        ? .spring(response: 0.2, dampingFraction: 0.6, blendDuration: 0)
+                        : nil,
+                    value: cursorPosition
+                )
+                .animation(.easeIn(duration: 0.25), value: companionManager.voiceState)
+                .animation(
+                    buddyNavigationMode == .navigatingToTarget ? nil : .easeInOut(duration: 0.3),
+                    value: triangleRotationDegrees
+                )
+
+            // Legacy audio/transcript pill. Hidden in Codex-native builds.
+            let waveformIsVisible: Bool = {
+                guard companionManager.isLegacyVoiceUIEnabled else { return false }
+                guard buddyIsVisibleOnThisScreen else { return false }
+                if companionManager.detectedElementScreenLocation != nil {
+                    return false
+                }
+                return companionManager.voiceState == .listening
+                    || companionManager.voiceState == .responding
+            }()
+
+            // The pill's intrinsic width varies with transcript text length.
+            // To keep its LEFT edge pinned at a constant offset to the right
+            // of the cursor regardless of width, we content-size the pill
+            // with `.fixedSize()` and place it inside a wider leading-aligned
+            // outer frame. `.position` then anchors the outer frame, while
+            // the pill remains flush against that frame's leading edge — so
+            // its left edge sits a constant distance to the right of the
+            // cursor no matter what the transcript says.
+            let pillOuterFrameWidth: CGFloat = 240
+            let pillLeftEdgeOffsetFromCursorCenter: CGFloat = 30
+            let waveformPosition = CGPoint(
+                x: cursorPosition.x + pillLeftEdgeOffsetFromCursorCenter + pillOuterFrameWidth / 2,
+                y: cursorPosition.y
+            )
+
+            BlueCursorWaveformView(
+                audioPowerLevel: companionManager.currentAudioPowerLevel,
+                transcript: companionManager.lastTranscript
+            )
+                .fixedSize()
+                .frame(width: pillOuterFrameWidth, height: 36, alignment: .leading)
+                .opacity(waveformIsVisible ? cursorOpacity : 0)
+                .position(waveformPosition)
+                .animation(.spring(response: 0.2, dampingFraction: 0.6, blendDuration: 0), value: waveformPosition)
+                .animation(.easeIn(duration: 0.15), value: companionManager.voiceState)
+
+            // Disabled voice processing spinner. Hidden in Codex-native builds.
+            BlueCursorSpinnerView()
+                .opacity(buddyIsVisibleOnThisScreen && companionManager.isLegacyVoiceUIEnabled && companionManager.voiceState == .processing ? cursorOpacity : 0)
+                .position(cursorPosition)
+                .animation(.spring(response: 0.2, dampingFraction: 0.6, blendDuration: 0), value: cursorPosition)
+                .animation(.easeIn(duration: 0.15), value: companionManager.voiceState)
+
+        }
+        .frame(width: screenFrame.width, height: screenFrame.height)
+        .ignoresSafeArea()
+        .onAppear {
+            // Set initial cursor position immediately before starting animation
+            let mouseLocation = NSEvent.mouseLocation
+            isCursorOnThisScreen = screenFrame.contains(mouseLocation)
+
+            let swiftUIPosition = convertScreenPointToSwiftUICoordinates(mouseLocation)
+            self.rawCursorPosition = swiftUIPosition
+            self.cursorPosition = cursorGlyphCenter(forHotspot: swiftUIPosition)
+
+            startTrackingCursor()
+
+            // Only show welcome message on first appearance (app start)
+            // and only if the cursor starts on this screen
+            if isFirstAppearance && isCursorOnThisScreen {
+                withAnimation(.easeIn(duration: 2.0)) {
+                    self.cursorOpacity = 1.0
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                    self.bubbleOpacity = 0.0
+                    startWelcomeAnimation()
+                }
+            } else {
+                self.cursorOpacity = 1.0
+            }
+        }
+        .onDisappear {
+            timer?.invalidate()
+            navigationAnimationTimer?.invalidate()
+        }
+        .onChange(of: companionManager.detectedElementScreenLocation) { newLocation in
+            // When a UI element location is detected, navigate the buddy to
+            // that position so it points at the element.
+            guard let screenLocation = newLocation,
+                  let displayFrame = companionManager.detectedElementDisplayFrame else {
+                return
+            }
+
+            // Only navigate if the target is on THIS screen
+            guard screenFrame.contains(CGPoint(x: displayFrame.midX, y: displayFrame.midY))
+                  || displayFrame == screenFrame else {
+                return
+            }
+
+            startNavigatingToElement(screenLocation: screenLocation)
+        }
+    }
+
+    /// Whether the buddy triangle should be visible on this screen.
+    /// True when cursor is on this screen during normal following, or
+    /// when navigating/pointing at a target on this screen. When another
+    /// screen is navigating (detectedElementScreenLocation is set but this
+    /// screen isn't the one animating), hide the cursor so only one buddy
+    /// is ever visible at a time.
+    private var buddyIsVisibleOnThisScreen: Bool {
+        switch buddyNavigationMode {
+        case .followingCursor:
+            // If another screen's BlueCursorView is navigating to an element,
+            // hide the cursor on this screen to prevent a duplicate buddy
+            if companionManager.detectedElementScreenLocation != nil {
+                return false
+            }
+            return isCursorOnThisScreen && companionManager.isFocusHighlightActive
+        case .navigatingToTarget, .pointingAtTarget:
+            return true
+        }
+    }
+
+    // MARK: - Cursor Tracking
+
+    private func startTrackingCursor() {
+        timer = Timer.scheduledTimer(withTimeInterval: 0.016, repeats: true) { _ in
+            let mouseLocation = NSEvent.mouseLocation
+            self.isCursorOnThisScreen = self.screenFrame.contains(mouseLocation)
+
+            // During forward flight or pointing, the buddy is NOT interrupted by
+            // mouse movement — it completes its full animation and return flight.
+            // Only during the RETURN flight do we allow cursor movement to cancel
+            // (so the buddy snaps to following if the user moves while it's flying back).
+            if self.buddyNavigationMode == .navigatingToTarget && self.isReturningToCursor {
+                let currentMouseInSwiftUI = self.convertScreenPointToSwiftUICoordinates(mouseLocation)
+                let distanceFromNavigationStart = hypot(
+                    currentMouseInSwiftUI.x - self.cursorPositionWhenNavigationStarted.x,
+                    currentMouseInSwiftUI.y - self.cursorPositionWhenNavigationStarted.y
+                )
+                if distanceFromNavigationStart > 100 {
+                    cancelNavigationAndResumeFollowing()
+                }
+                return
+            }
+
+            // During forward navigation or pointing, just skip cursor tracking
+            if self.buddyNavigationMode != .followingCursor {
+                return
+            }
+
+            // Normal cursor following
+            let swiftUIPosition = self.convertScreenPointToSwiftUICoordinates(mouseLocation)
+            self.rawCursorPosition = swiftUIPosition
+            let nextCursorPosition = self.cursorGlyphCenter(forHotspot: swiftUIPosition)
+            self.updateFollowingTrail(nextCursorPosition: nextCursorPosition)
+            self.cursorPosition = nextCursorPosition
+        }
+    }
+
+    private func updateFollowingTrail(nextCursorPosition: CGPoint) {
+        guard companionManager.isFocusHighlightActive,
+              isCursorOnThisScreen,
+              buddyNavigationMode == .followingCursor else {
+            followingTrailPoints.removeAll()
+            followingTrailFramesWithoutMovement = 0
+            return
+        }
+
+        let previousPoint = followingTrailPoints.last ?? cursorPosition
+
+        let movementDistance = hypot(
+            nextCursorPosition.x - previousPoint.x,
+            nextCursorPosition.y - previousPoint.y
+        )
+
+        if movementDistance > 3.0 {
+            followingTrailFramesWithoutMovement = 0
+
+            // EMA-smooth the recorded position toward the raw sample. The
+            // 60Hz cursor sampling timer runs on the main RunLoop, which
+            // also services screen capture, image encoding, and bridge
+            // response work. Those bursts of main-thread work delay the
+            // timer just enough that raw samples come in at uneven
+            // intervals, and Catmull-Rom tangents amplify the irregular
+            // spacing into a visible mid-curve wobble. Smoothing the inputs
+            // before they land in the trail buffer hides that timing noise
+            // behind a small
+            // amount of lag — fine for a trail that's meant to read as
+            // "behind the cursor" anyway. The cursor sprite itself is
+            // unaffected and stays locked to the real mouse position.
+            let emaSmoothingCoefficient: CGFloat = 0.45
+            let smoothedNextCursorPosition = CGPoint(
+                x: previousPoint.x + (nextCursorPosition.x - previousPoint.x) * emaSmoothingCoefficient,
+                y: previousPoint.y + (nextCursorPosition.y - previousPoint.y) * emaSmoothingCoefficient
+            )
+
+            followingTrailPoints.append(smoothedNextCursorPosition)
+            if followingTrailPoints.count > maximumFollowingTrailPointCount {
+                followingTrailPoints.removeFirst(
+                    followingTrailPoints.count - maximumFollowingTrailPointCount
+                )
+            }
+            return
+        }
+
+        followingTrailFramesWithoutMovement += 1
+        if followingTrailFramesWithoutMovement > 5, !followingTrailPoints.isEmpty {
+            followingTrailPoints.removeFirst()
+        }
+    }
+
+    /// Converts a macOS screen point (AppKit, bottom-left origin) to SwiftUI
+    /// coordinates (top-left origin) relative to this screen's overlay window.
+    private func convertScreenPointToSwiftUICoordinates(_ screenPoint: CGPoint) -> CGPoint {
+        let x = screenPoint.x - screenFrame.origin.x
+        let y = (screenFrame.origin.y + screenFrame.height) - screenPoint.y
+        return CGPoint(x: x, y: y)
+    }
+
+    private static func cursorGlyphCenter(forHotspot hotspot: CGPoint) -> CGPoint {
+        let scale = cursorGlyphSize / cursorShapeViewBoxSize
+        let viewBoxCenter = cursorShapeViewBoxSize / 2
+        return CGPoint(
+            x: hotspot.x + (viewBoxCenter - cursorShapeTipInViewBox.x) * scale,
+            y: hotspot.y + (viewBoxCenter - cursorShapeTipInViewBox.y) * scale
+        )
+    }
+
+    private func cursorGlyphCenter(forHotspot hotspot: CGPoint) -> CGPoint {
+        Self.cursorGlyphCenter(forHotspot: hotspot)
+    }
+
+    // MARK: - Element Navigation
+
+    /// Starts animating the buddy toward a detected UI element location.
+    private func startNavigatingToElement(screenLocation: CGPoint) {
+        // Don't interrupt welcome animation
+        guard !showWelcome || welcomeText.isEmpty else { return }
+
+        // Convert the AppKit screen location to SwiftUI coordinates for this screen
+        let targetInSwiftUI = convertScreenPointToSwiftUICoordinates(screenLocation)
+
+        let offsetTarget = cursorGlyphCenter(forHotspot: targetInSwiftUI)
+
+        // Clamp target to screen bounds with padding
+        let clampedTarget = CGPoint(
+            x: max(20, min(offsetTarget.x, screenFrame.width - 20)),
+            y: max(20, min(offsetTarget.y, screenFrame.height - 20))
+        )
+
+        // Record the current cursor position so we can detect if the user
+        // moves the mouse enough to cancel the return flight
+        let mouseLocation = NSEvent.mouseLocation
+        cursorPositionWhenNavigationStarted = convertScreenPointToSwiftUICoordinates(mouseLocation)
+
+        // Enter navigation mode — stop cursor following
+        buddyNavigationMode = .navigatingToTarget
+        isReturningToCursor = false
+
+        animateBezierFlightArc(to: clampedTarget) {
+            guard self.buddyNavigationMode == .navigatingToTarget else { return }
+            self.startPointingAtElement()
+        }
+    }
+
+    /// Animates the buddy along a quadratic bezier arc from its current position
+    /// to the specified destination. The arrow rotates to face its direction
+    /// of travel (tangent to the curve) each frame, scales up at the midpoint
+    /// for a "swooping" feel, and the glow intensifies during flight.
+    private func animateBezierFlightArc(
+        to destination: CGPoint,
+        onComplete: @escaping () -> Void
+    ) {
+        navigationAnimationTimer?.invalidate()
+
+        let startPosition = cursorPosition
+        let endPosition = destination
+
+        let deltaX = endPosition.x - startPosition.x
+        let deltaY = endPosition.y - startPosition.y
+        let distance = hypot(deltaX, deltaY)
+
+        // Flight duration scales with distance: short hops are quick, long
+        // flights are more dramatic. Clamped to 0.6s-1.4s.
+        let flightDurationSeconds = min(max(distance / 800.0, 0.6), 1.4)
+        let frameInterval: Double = 1.0 / 60.0
+        let totalFrames = Int(flightDurationSeconds / frameInterval)
+        var currentFrame = 0
+
+        // Control point for the quadratic bezier arc. Offset the midpoint
+        // upward (negative Y in SwiftUI) so the buddy flies in a parabolic arc.
+        let midPoint = CGPoint(
+            x: (startPosition.x + endPosition.x) / 2.0,
+            y: (startPosition.y + endPosition.y) / 2.0
+        )
+        let arcHeight = min(distance * 0.2, 80.0)
+        let controlPoint = CGPoint(x: midPoint.x, y: midPoint.y - arcHeight)
+
+        // Seed the fencing trail with the start position so the first rendered
+        // frame has at least one segment to draw, and make the trail fully
+        // opaque for the duration of this flight.
+        flightTrailPoints = [startPosition]
+        flightTrailOpacity = 1.0
+
+        navigationAnimationTimer = Timer.scheduledTimer(withTimeInterval: frameInterval, repeats: true) { _ in
+            currentFrame += 1
+
+            if currentFrame > totalFrames {
+                self.navigationAnimationTimer?.invalidate()
+                self.navigationAnimationTimer = nil
+                self.cursorPosition = endPosition
+                self.buddyFlightScale = 1.0
+                self.fadeOutFencingTrail()
+                onComplete()
+                return
+            }
+
+            // Linear progress 0→1 over the flight duration
+            let linearProgress = Double(currentFrame) / Double(totalFrames)
+
+            // Smoothstep easeInOut: 3t² - 2t³ (Hermite interpolation)
+            let t = linearProgress * linearProgress * (3.0 - 2.0 * linearProgress)
+
+            // Quadratic bezier: B(t) = (1-t)²·P0 + 2(1-t)t·P1 + t²·P2
+            let oneMinusT = 1.0 - t
+            let bezierX = oneMinusT * oneMinusT * startPosition.x
+                        + 2.0 * oneMinusT * t * controlPoint.x
+                        + t * t * endPosition.x
+            let bezierY = oneMinusT * oneMinusT * startPosition.y
+                        + 2.0 * oneMinusT * t * controlPoint.y
+                        + t * t * endPosition.y
+
+            self.cursorPosition = CGPoint(x: bezierX, y: bezierY)
+
+            // Rotation: face the direction of travel by computing the tangent
+            // to the bezier curve. B'(t) = 2(1-t)(P1-P0) + 2t(P2-P1)
+            let tangentX = 2.0 * oneMinusT * (controlPoint.x - startPosition.x)
+                         + 2.0 * t * (endPosition.x - controlPoint.x)
+            let tangentY = 2.0 * oneMinusT * (controlPoint.y - startPosition.y)
+                         + 2.0 * t * (endPosition.y - controlPoint.y)
+            // +135° offset because the Lucide cursor's tip points
+            // up-left at 0° rotation, while atan2 returns 0° for
+            // rightward movement.
+            self.triangleRotationDegrees = atan2(tangentY, tangentX) * (180.0 / .pi) + 135.0
+
+            // Scale pulse: sin curve peaks at midpoint of the flight.
+            // Buddy grows to ~1.3x at the apex, then shrinks back to 1.0x on landing.
+            let scalePulse = sin(linearProgress * .pi)
+            self.buddyFlightScale = 1.0 + scalePulse * 0.3
+
+            // Append the new head to the fencing trail and drop the oldest
+            // point if we're past the rolling-buffer cap. Keeping the trail
+            // short guarantees the glow stays close to the buddy and fades
+            // naturally behind it rather than persisting across the screen.
+            self.flightTrailPoints.append(CGPoint(x: bezierX, y: bezierY))
+            if self.flightTrailPoints.count > self.maximumFlightTrailPointCount {
+                self.flightTrailPoints.removeFirst(
+                    self.flightTrailPoints.count - self.maximumFlightTrailPointCount
+                )
+            }
+        }
+    }
+
+    /// Fades the fencing trail out over ~0.3s after a flight completes, then
+    /// clears the buffer so the next flight starts from a clean slate.
+    private func fadeOutFencingTrail() {
+        withAnimation(.easeOut(duration: 0.45)) {
+            flightTrailOpacity = 0.0
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.47) {
+            // Only wipe the buffer if another flight hasn't already started
+            // and re-set opacity to 1.0 in the interim.
+            if self.flightTrailOpacity == 0.0 {
+                self.flightTrailPoints.removeAll()
+            }
+        }
+    }
+
+    /// Transitions to pointing mode — shows a speech bubble with a bouncy
+    /// scale-in entrance and variable-speed character streaming.
+    private func startPointingAtElement() {
+        buddyNavigationMode = .pointingAtTarget
+
+        // Rotate back to default pointer angle now that we've arrived
+        triangleRotationDegrees = 0.0
+
+        // Reset navigation bubble state — start small for the scale-bounce entrance
+        navigationBubbleText = ""
+        navigationBubbleOpacity = 1.0
+        navigationBubbleSize = .zero
+        navigationBubbleScale = 0.5
+
+        // Use custom bubble text from the companion manager (e.g. onboarding demo)
+        // if available, otherwise fall back to a random pointer phrase
+        let pointerPhrase = companionManager.detectedElementBubbleText
+            ?? navigationPointerPhrases.randomElement()
+            ?? "right here!"
+
+        streamNavigationBubbleCharacter(phrase: pointerPhrase, characterIndex: 0) {
+            // All characters streamed — hold for 3 seconds, then fly back
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                guard self.buddyNavigationMode == .pointingAtTarget else { return }
+                self.navigationBubbleOpacity = 0.0
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    guard self.buddyNavigationMode == .pointingAtTarget else { return }
+                    self.startFlyingBackToCursor()
+                }
+            }
+        }
+    }
+
+    /// Streams the navigation bubble text one character at a time with variable
+    /// delays (30-60ms) so pointing labels feel less abrupt.
+    private func streamNavigationBubbleCharacter(
+        phrase: String,
+        characterIndex: Int,
+        onComplete: @escaping () -> Void
+    ) {
+        guard buddyNavigationMode == .pointingAtTarget else { return }
+        guard characterIndex < phrase.count else {
+            onComplete()
+            return
+        }
+
+        let charIndex = phrase.index(phrase.startIndex, offsetBy: characterIndex)
+        navigationBubbleText.append(phrase[charIndex])
+
+        // On the first character, trigger the scale-bounce entrance
+        if characterIndex == 0 {
+            navigationBubbleScale = 1.0
+        }
+
+        let characterDelay = Double.random(in: 0.03...0.06)
+        DispatchQueue.main.asyncAfter(deadline: .now() + characterDelay) {
+            self.streamNavigationBubbleCharacter(
+                phrase: phrase,
+                characterIndex: characterIndex + 1,
+                onComplete: onComplete
+            )
+        }
+    }
+
+    /// Flies the buddy back to the current cursor position after pointing is done.
+    private func startFlyingBackToCursor() {
+        let mouseLocation = NSEvent.mouseLocation
+        let cursorInSwiftUI = convertScreenPointToSwiftUICoordinates(mouseLocation)
+        let cursorWithTrackingOffset = cursorGlyphCenter(forHotspot: cursorInSwiftUI)
+
+        cursorPositionWhenNavigationStarted = cursorInSwiftUI
+
+        buddyNavigationMode = .navigatingToTarget
+        isReturningToCursor = true
+
+        animateBezierFlightArc(to: cursorWithTrackingOffset) {
+            self.finishNavigationAndResumeFollowing()
+        }
+    }
+
+    /// Cancels an in-progress navigation because the user moved the cursor.
+    private func cancelNavigationAndResumeFollowing() {
+        navigationAnimationTimer?.invalidate()
+        navigationAnimationTimer = nil
+        navigationBubbleText = ""
+        navigationBubbleOpacity = 0.0
+        navigationBubbleScale = 1.0
+        buddyFlightScale = 1.0
+        fadeOutFencingTrail()
+        finishNavigationAndResumeFollowing()
+    }
+
+    /// Returns the buddy to normal cursor-following mode after navigation completes.
+    private func finishNavigationAndResumeFollowing() {
+        navigationAnimationTimer?.invalidate()
+        navigationAnimationTimer = nil
+        buddyNavigationMode = .followingCursor
+        isReturningToCursor = false
+        triangleRotationDegrees = 0.0
+        buddyFlightScale = 1.0
+        navigationBubbleText = ""
+        navigationBubbleOpacity = 0.0
+        navigationBubbleScale = 1.0
+        companionManager.clearDetectedElementLocation()
+    }
+
+    // MARK: - Welcome Animation
+
+    private func startWelcomeAnimation() {
+        withAnimation(.easeIn(duration: 0.4)) {
+            self.bubbleOpacity = 1.0
+        }
+
+        var currentIndex = 0
+        Timer.scheduledTimer(withTimeInterval: 0.03, repeats: true) { timer in
+            guard currentIndex < self.fullWelcomeMessage.count else {
+                timer.invalidate()
+                // Hold the text for 2 seconds, then fade it out
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                    self.bubbleOpacity = 0.0
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                    self.showWelcome = false
+                    // Skip the onboarding video entirely — go straight
+                    // from the welcome bubble to the Codex MCP readiness
+                    // prompt so the user sees the cursor and highlight hint.
+                    self.companionManager.showOnboardingHotkeyPrompt()
+                }
+                return
+            }
+
+            let index = self.fullWelcomeMessage.index(self.fullWelcomeMessage.startIndex, offsetBy: currentIndex)
+            self.welcomeText.append(self.fullWelcomeMessage[index])
+            currentIndex += 1
+        }
+    }
+}
+
+// MARK: - Fencing Trail
+
+/// Olympic-fencing-broadcast-style glowing trail rendered behind the buddy
+/// during a programmatic bezier flight toward a resolved UI element.
+/// Same single-continuous-path + layered-blur recipe as the highlighter
+/// trail, but tuned thinner and quieter so it reads as a wispy comet tail
+/// behind the buddy instead of a chunky marker stroke.
+struct FencingTrailView: View {
+    let trailPoints: [CGPoint]
+    let color: Color = DS.Colors.overlayHighlightDefault
+
+    var body: some View {
+        ZStack {
+            buildUniformFlightTrailLayer(
+                lineWidth: 22.0,
+                strokeOpacity: 0.07,
+                postBlurRadius: 16
+            )
+
+            buildUniformFlightTrailLayer(
+                lineWidth: 12.0,
+                strokeOpacity: 0.16,
+                postBlurRadius: 6
+            )
+
+            buildUniformFlightTrailLayer(
+                lineWidth: 5.5,
+                strokeOpacity: 0.34,
+                postBlurRadius: 0
+            )
+        }
+    }
+
+    /// One stroke pass over the entire smoothed flight-trail path at a
+    /// constant width and constant opacity, followed by a uniform blur for
+    /// the layer's glow halo. Single-stroke-per-layer prevents the bead
+    /// artifacts that a per-segment approach produces at junctions.
+    private func buildUniformFlightTrailLayer(
+        lineWidth: CGFloat,
+        strokeOpacity: Double,
+        postBlurRadius: CGFloat
+    ) -> some View {
+        Canvas { graphicsContext, _ in
+            guard trailPoints.count > 1 else { return }
+
+            let continuousSmoothFlightTrailPath = buildContinuousSmoothTrailPath(
+                trailPoints: trailPoints
+            )
+
+            graphicsContext.stroke(
+                continuousSmoothFlightTrailPath,
+                with: .color(color.opacity(strokeOpacity)),
+                style: StrokeStyle(
+                    lineWidth: lineWidth,
+                    lineCap: .round,
+                    lineJoin: .round
+                )
+            )
+        }
+        .blur(radius: postBlurRadius)
+    }
+}
+
+/// Builds one continuous smooth path that flows through every point in
+/// `trailPoints` using centripetal Catmull-Rom-derived cubic Bezier
+/// segments. Each consecutive pair of points becomes a cubic curve whose
+/// control points are taken from the two neighboring points, which gives
+/// C1 continuity across the whole trail.
+///
+/// Drawing the trail as ONE continuous path that we stroke a single time
+/// per layer is what removes the visible "beads" along the curve. The
+/// previous implementation stroked every segment as its own path with
+/// `lineCap: .round`, and adjacent caps with slightly different widths
+/// stacked into visible dots — building one path and stroking it once
+/// eliminates that artifact entirely.
+///
+/// For the first segment we reuse `trailPoints[0]` itself as the missing
+/// previous neighbor; for the last segment we reuse `trailPoints.last`
+/// for the missing next neighbor. That keeps the curve passing exactly
+/// through both endpoints.
+private func buildContinuousSmoothTrailPath(trailPoints: [CGPoint]) -> Path {
+    var continuousTrailPath = Path()
+    guard trailPoints.count > 1 else { return continuousTrailPath }
+
+    if trailPoints.count == 2 {
+        continuousTrailPath.move(to: trailPoints[0])
+        continuousTrailPath.addLine(to: trailPoints[1])
+        return continuousTrailPath
+    }
+
+    continuousTrailPath.move(to: trailPoints[0])
+    let lastTrailPointIndex = trailPoints.count - 1
+
+    for segmentIndex in 0..<lastTrailPointIndex {
+        let segmentStartPoint = trailPoints[segmentIndex]
+        let segmentEndPoint = trailPoints[segmentIndex + 1]
+
+        let pointBeforeSegmentStart = segmentIndex == 0
+            ? trailPoints[0]
+            : trailPoints[segmentIndex - 1]
+        let pointAfterSegmentEnd = (segmentIndex + 2) <= lastTrailPointIndex
+            ? trailPoints[segmentIndex + 2]
+            : trailPoints[lastTrailPointIndex]
+
+        let tangentAtSegmentStart = CGPoint(
+            x: (segmentEndPoint.x - pointBeforeSegmentStart.x) / 2.0,
+            y: (segmentEndPoint.y - pointBeforeSegmentStart.y) / 2.0
+        )
+        let tangentAtSegmentEnd = CGPoint(
+            x: (pointAfterSegmentEnd.x - segmentStartPoint.x) / 2.0,
+            y: (pointAfterSegmentEnd.y - segmentStartPoint.y) / 2.0
+        )
+
+        let firstCubicControlPoint = CGPoint(
+            x: segmentStartPoint.x + tangentAtSegmentStart.x / 3.0,
+            y: segmentStartPoint.y + tangentAtSegmentStart.y / 3.0
+        )
+        let secondCubicControlPoint = CGPoint(
+            x: segmentEndPoint.x - tangentAtSegmentEnd.x / 3.0,
+            y: segmentEndPoint.y - tangentAtSegmentEnd.y / 3.0
+        )
+
+        continuousTrailPath.addCurve(
+            to: segmentEndPoint,
+            control1: firstCubicControlPoint,
+            control2: secondCubicControlPoint
+        )
+    }
+
+    return continuousTrailPath
+}
+
+/// Thick blue highlighter-style trail rendered behind the cursor while a
+/// voice session is active. Looks like a fat blue marker stroke with a
+/// soft glow around it, fading smoothly into the background at the tail.
+///
+/// Each visual layer (halo / bloom / core) is drawn by stroking many short
+/// `trimmedPath` slices of the same continuous Catmull-Rom-smoothed path,
+/// where each slice gets its own opacity along a tail→head ramp. Using
+/// butt caps means the slices abut without overlap, so the opacity
+/// transitions stay clean — no beads at junctions, no width-mismatch
+/// artifacts. Quadratic easing concentrates the fade near the tail so
+/// most of the trail stays saturated and only the last segment softly
+/// dissolves, matching the highlighter aesthetic of the reference.
+struct CursorStreakTrailView: View {
+    let trailPoints: [CGPoint]
+    let color: Color
+
+    var body: some View {
+        ZStack {
+            buildSoftFadingTrailLayer(
+                lineWidth: 54.0,
+                maxStrokeOpacity: 0.11,
+                postBlurRadius: 30
+            )
+
+            buildSoftFadingTrailLayer(
+                lineWidth: 32.0,
+                maxStrokeOpacity: 0.26,
+                postBlurRadius: 12
+            )
+
+            buildSoftFadingTrailLayer(
+                lineWidth: 18.0,
+                maxStrokeOpacity: 0.72,
+                postBlurRadius: 0
+            )
+        }
+    }
+
+    /// Number of butt-capped slices used to approximate a smooth opacity
+    /// gradient along the trail. Higher values give a smoother fade but
+    /// more strokes per frame; 28 is enough that the opacity steps blur
+    /// out invisibly after the layer's Gaussian blur is applied.
+    private let opacityFadeBandCount: Int = 28
+
+    /// Strokes the trail as a stack of constant-width slices along the
+    /// smoothed path. Slice opacity ramps from 0 at the tail to
+    /// `maxStrokeOpacity` at the head, on a quadratic curve so the fade
+    /// is concentrated at the very tail and the rest of the trail stays
+    /// fully saturated — that's what produces the highlighter look
+    /// where the marker dissolves softly into nothing.
+    private func buildSoftFadingTrailLayer(
+        lineWidth: CGFloat,
+        maxStrokeOpacity: Double,
+        postBlurRadius: CGFloat
+    ) -> some View {
+        Canvas { graphicsContext, _ in
+            guard trailPoints.count > 1 else { return }
+
+            let continuousSmoothTrailPath = buildContinuousSmoothTrailPath(
+                trailPoints: trailPoints
+            )
+
+            for bandIndex in 0..<opacityFadeBandCount {
+                let bandStartFraction = Double(bandIndex) / Double(opacityFadeBandCount)
+                let bandEndFraction = Double(bandIndex + 1) / Double(opacityFadeBandCount)
+                let bandCenterFraction = (bandStartFraction + bandEndFraction) / 2.0
+
+                // 0.0 at the tail (oldest sample), 1.0 at the head
+                // (newest, right behind the cursor). The 1.8 exponent
+                // pushes most of the fade into the last ~30% of the
+                // trail length so the marker dissolves only at its end.
+                let fadeAlongTrail = pow(bandCenterFraction, 1.8)
+                let bandStrokeOpacity = maxStrokeOpacity * fadeAlongTrail
+
+                let bandPath = continuousSmoothTrailPath.trimmedPath(
+                    from: bandStartFraction,
+                    to: bandEndFraction
+                )
+
+                graphicsContext.stroke(
+                    bandPath,
+                    with: .color(color.opacity(bandStrokeOpacity)),
+                    style: StrokeStyle(
+                        lineWidth: lineWidth,
+                        lineCap: .butt,
+                        lineJoin: .round
+                    )
+                )
+            }
+        }
+        .blur(radius: postBlurRadius)
+    }
+}
+
+// MARK: - Blue Cursor Waveform
+
+/// Light-blue speech pill retained for disabled voice builds; shows a compact
+/// audio animation plus the incremental user transcript.
+private struct BlueCursorWaveformView: View {
+    let audioPowerLevel: CGFloat
+    let transcript: String?
+
+    private var displayTranscript: String {
+        let trimmedTranscript = (transcript ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\n", with: " ")
+
+        guard !trimmedTranscript.isEmpty else {
+            return "Listening"
+        }
+
+        let maximumCharacterCount = 34
+        if trimmedTranscript.count <= maximumCharacterCount {
+            return trimmedTranscript
+        }
+        return String(trimmedTranscript.suffix(maximumCharacterCount))
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 9) {
+            MiniAudioGlyph(audioPowerLevel: audioPowerLevel)
+
+            Text(displayTranscript)
+                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                .foregroundColor(DS.Colors.overlayHighlightDefault)
+                .lineLimit(1)
+                .truncationMode(.head)
+                .frame(minWidth: 70, maxWidth: 180, alignment: .leading)
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 16)
+        .frame(height: 34)
+        .background(
+            Capsule(style: .continuous)
+                .fill(Color(red: 0.90, green: 0.94, blue: 1.0).opacity(0.96))
+        )
+        .overlay(
+            Capsule(style: .continuous)
+                .stroke(DS.Colors.overlayHighlightDefault, lineWidth: 1.4)
+        )
+        .shadow(color: DS.Colors.overlayHighlightDefault.opacity(0.16), radius: 8, x: 0, y: 3)
+        .animation(.linear(duration: 0.08), value: audioPowerLevel)
+    }
+}
+
+private struct MiniAudioGlyph: View {
+    let audioPowerLevel: CGFloat
+
+    private let barProfile: [CGFloat] = [0.45, 1.0, 0.78]
+    @State private var isPulsing = false
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 3) {
+            ForEach(0..<3, id: \.self) { barIndex in
+                Capsule(style: .continuous)
+                    .fill(DS.Colors.overlayHighlightDefault.opacity(barIndex == 0 ? 0.42 : 1.0))
+                    .frame(
+                        width: 3,
+                        height: barHeight(for: barIndex)
+                    )
+            }
+        }
+        .frame(width: 18, height: 18)
+        .onAppear {
+            withAnimation(.easeInOut(duration: 0.48).repeatForever(autoreverses: true)) {
+                isPulsing = true
+            }
+        }
+    }
+
+    private func barHeight(for barIndex: Int) -> CGFloat {
+        let normalizedAudioPowerLevel = max(audioPowerLevel - 0.008, 0)
+        let easedAudioPowerLevel = pow(min(normalizedAudioPowerLevel * 2.85, 1), 0.76)
+        let reactiveHeight = easedAudioPowerLevel * 11 * barProfile[barIndex]
+        let idlePulse = isPulsing
+            ? CGFloat([1.0, 0.15, 0.65][barIndex]) * 1.8
+            : CGFloat([0.15, 1.0, 0.35][barIndex]) * 1.8
+        return 3 + reactiveHeight + idlePulse
+    }
+}
+
+// MARK: - Blue Cursor Spinner
+
+/// A small blue spinning indicator that replaces the triangle cursor
+/// while the AI is processing a voice input.
+private struct BlueCursorSpinnerView: View {
+    @State private var isSpinning = false
+
+    var body: some View {
+        Circle()
+            .trim(from: 0.15, to: 0.85)
+            .stroke(
+                AngularGradient(
+                    colors: [
+                        DS.Colors.overlayHighlightDefault.opacity(0.0),
+                        DS.Colors.overlayHighlightDefault
+                    ],
+                    center: .center
+                ),
+                style: StrokeStyle(lineWidth: 2.5, lineCap: .round)
+            )
+            .frame(width: 14, height: 14)
+            .rotationEffect(.degrees(isSpinning ? 360 : 0))
+            .shadow(color: DS.Colors.overlayHighlightDefault.opacity(0.6), radius: 6, x: 0, y: 0)
+            .onAppear {
+                withAnimation(.linear(duration: 0.8).repeatForever(autoreverses: false)) {
+                    isSpinning = true
+                }
+            }
+    }
+}
+
+// Manager for overlay windows — creates one per screen so the cursor
+// buddy seamlessly follows the cursor across multiple monitors.
+@MainActor
+class OverlayWindowManager {
+    private var overlayWindows: [OverlayWindow] = []
+    var hasShownOverlayBefore = false
+
+    func showOverlay(onScreens screens: [NSScreen], companionManager: CompanionManager) {
+        // Hide any existing overlays
+        hideOverlay()
+
+        // Track if this is the first time showing overlay (welcome message)
+        let isFirstAppearance = !hasShownOverlayBefore
+        hasShownOverlayBefore = true
+
+        // Create one overlay window per screen
+        for screen in screens {
+            let window = OverlayWindow(screen: screen)
+
+            let contentView = BlueCursorView(
+                screenFrame: screen.frame,
+                isFirstAppearance: isFirstAppearance,
+                companionManager: companionManager
+            )
+
+            let hostingView = NSHostingView(rootView: contentView)
+            hostingView.frame = screen.frame
+            window.contentView = hostingView
+
+            overlayWindows.append(window)
+            window.orderFrontRegardless()
+        }
+    }
+
+    func hideOverlay() {
+        for window in overlayWindows {
+            window.orderOut(nil)
+            window.contentView = nil
+        }
+        overlayWindows.removeAll()
+    }
+
+    /// Fades out overlay windows over `duration` seconds, then removes them.
+    func fadeOutAndHideOverlay(duration: TimeInterval = 0.4) {
+        let windowsToFade = overlayWindows
+        overlayWindows.removeAll()
+
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = duration
+            context.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            for window in windowsToFade {
+                window.animator().alphaValue = 0
+            }
+        }, completionHandler: {
+            for window in windowsToFade {
+                window.orderOut(nil)
+                window.contentView = nil
+            }
+        })
+    }
+
+    func isShowingOverlay() -> Bool {
+        return !overlayWindows.isEmpty
+    }
+}
